@@ -1,6 +1,6 @@
 # acmesh-panel HTTP API 参考
 
-本文描述 acmesh-panel v0.1.81 的全部 HTTP 接口。面板是单二进制服务，默认监听容器内 `0.0.0.0:8080`，通常由 nginx / Caddy 反向代理对外提供 HTTPS。所有路径均以 `/api` 开头。
+本文描述 acmesh-panel v0.1.82 的全部 HTTP 接口。面板是单二进制服务，默认监听容器内 `0.0.0.0:8080`，通常由 nginx / Caddy 反向代理对外提供 HTTPS。所有路径均以 `/api` 开头。
 
 > 仅限管理你拥有或已获明确授权的域名与服务器。详见 [DISCLAIMER.md](../DISCLAIMER.md)。
 
@@ -181,7 +181,7 @@ EAB 凭证同样以 AES-256-GCM 加密落盘，明文不出现在接口响应中
 | POST | `/api/notify` | 会话 | 新增 / 修改渠道 |
 | DELETE | `/api/notify/{id}` | 会话 | 删除渠道 |
 | POST | `/api/notify/{id}/test` | 会话 | 发送测试消息；**不受静默窗口影响** |
-| POST | `/api/notify/default-email` | 会话 | 设置全局默认 ACME 邮箱 |
+| POST | `/api/notify/default-email` | 会话 | 设置全局默认 ACME 账户邮箱（仅作为 `--accountemail`，不会产生面板通知；Let's Encrypt 已停止到期邮件） |
 | GET | `/api/notify/quiet` | 会话 | 静默窗口配置与 `active` 状态 |
 | POST | `/api/notify/quiet` | 会话 | 保存静默窗口 |
 | GET | `/api/notify/failures` | 会话 | 发送失败队列（`{"failures": [...], "pending": n}`） |
@@ -212,6 +212,31 @@ X-ACMESH-Panel-Signature: sha256=<hex>
 ```
 
 接收方按同一公式复算并做定时常量比较；时间戳可用于限制重放窗口。原有 `generic` 的 Bearer Token 行为保持不变。
+
+### SMTP 邮件渠道
+
+`kind: "smtp"` 由面板直接发信，不依赖 CA 的邮件服务。`target` 为 `host:port`（端口可省略；`starttls` 默认 587、`tls` 默认 465），`secret` 为 SMTP 密码 / 应用专用密码（无认证中继可留空），额外字段放在 `fields`：
+
+| 字段 | 说明 |
+|---|---|
+| `user` | SMTP 用户名；填写密码时必填 |
+| `from` | 发件邮箱 |
+| `to` | 收件邮箱，多个用逗号分隔 |
+| `tls` | `starttls`（默认）/ `tls` / `none`，`none` 仅建议用于本机中继 |
+
+```json
+{
+  "name": "mail-alerts", "kind": "smtp", "target": "smtp.example.net:587",
+  "secret": "app-password",
+  "fields": {
+    "user": "alerts@example.net", "from": "alerts@example.net",
+    "to": "me@example.net,ops@example.net", "tls": "starttls"
+  },
+  "events": ["cert_expiring", "issue_failed"], "enabled": true
+}
+```
+
+整条渠道记录（含密码）加密落盘；列表接口只回显 `fields` 与掩码，密码永不回显。邮件主题按 UTF-8 base64 编码，正文按 base64 传输，避免中文乱码与头部注入。发送失败同样进入通知失败队列，可在通知页重发。修改时未填写的字段可用 `keep_target` / `keep_secret` / `keep_fields` 保留原值。
 
 ## 6. 运维中心
 

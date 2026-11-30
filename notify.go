@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
+	"crypto/tls"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -13,6 +14,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/smtp"
 	"net/url"
 	"os"
 	"strconv"
@@ -51,26 +53,47 @@ var notifyEventCodes = func() map[string]bool {
 	return m
 }()
 
+type NotifierField struct {
+	Key         string   `json:"key"`
+	Label       string   `json:"label"`
+	Placeholder string   `json:"placeholder,omitempty"`
+	Type        string   `json:"type"` // text | email | select
+	Options     []string `json:"options,omitempty"`
+}
+
 type NotifierKind struct {
-	Code        string `json:"code"`
-	Name        string `json:"name"`
-	NeedTarget  bool   `json:"need_target"`
-	NeedSecret  bool   `json:"need_secret"`
-	TargetLabel string `json:"target_label"`
-	SecretLabel string `json:"secret_label"`
-	Hint        string `json:"hint"`
+	Code           string          `json:"code"`
+	Name           string          `json:"name"`
+	NeedTarget     bool            `json:"need_target"`
+	NeedSecret     bool            `json:"need_secret"`
+	OptionalSecret bool            `json:"optional_secret"` // 展示密钥输入框但允许留空（如无认证 SMTP 中继）
+	TargetLabel    string          `json:"target_label"`
+	SecretLabel    string          `json:"secret_label"`
+	Hint           string          `json:"hint"`
+	Fields         []NotifierField `json:"fields,omitempty"`
 }
 
 var notifierKinds = []NotifierKind{
-	{"gotify", "Gotify", true, true, "服务地址", "应用 Token", "例如 https://push.example.com，面板会 POST /message?token=..."},
-	{"generic", "通用 Webhook", true, false, "完整 URL", "Bearer Token（可选）", "POST JSON：{title, message, event, time, level}"},
-	{"generic_hmac", "通用 Webhook（HMAC 签名）", true, true, "完整 URL", "HMAC 密钥", "POST JSON，附 X-ACMESH-Panel-Timestamp 与 X-ACMESH-Panel-Signature: sha256=<hex>"},
-	{"serverchan", "Server 酱³", false, true, "无需填写", "SendKey", "通过 sctapi.ftqq.com 发送微信通知"},
-	{"dingtalk", "钉钉群机器人", true, true, "Webhook 完整 URL", "加签 Secret（可选）", "支持加签与不加签两种模式"},
-	{"feishu", "飞书群机器人", true, true, "Webhook 完整 URL", "签名密钥（可选）", "支持签名校验"},
-	{"bark", "Bark (iOS)", false, true, "无需填写", "Bark Key", "通过 api.day.app 推送到 iPhone"},
-	{"telegram", "Telegram 机器人", true, true, "Chat ID", "Bot Token", "通过 api.telegram.org 发送，需先把机器人拉进群或发起对话"},
-	{"wecom", "企业微信群机器人", true, false, "Webhook 完整 URL", "无需填写", "从群机器人的 Webhook 地址复制，面板会 POST markdown 消息"},
+	{Code: "gotify", Name: "Gotify", NeedTarget: true, NeedSecret: true, TargetLabel: "服务地址", SecretLabel: "应用 Token", Hint: "例如 https://push.example.com，面板会 POST /message?token=..."},
+	{Code: "generic", Name: "通用 Webhook", NeedTarget: true, TargetLabel: "完整 URL", SecretLabel: "Bearer Token（可选）", Hint: "POST JSON：{title, message, event, time, level}"},
+	{Code: "generic_hmac", Name: "通用 Webhook（HMAC 签名）", NeedTarget: true, NeedSecret: true, TargetLabel: "完整 URL", SecretLabel: "HMAC 密钥", Hint: "POST JSON，附 X-ACMESH-Panel-Timestamp 与 X-ACMESH-Panel-Signature: sha256=<hex>"},
+	{Code: "serverchan", Name: "Server 酱³", NeedSecret: true, SecretLabel: "SendKey", Hint: "通过 sctapi.ftqq.com 发送微信通知"},
+	{Code: "dingtalk", Name: "钉钉群机器人", NeedTarget: true, NeedSecret: true, TargetLabel: "Webhook 完整 URL", SecretLabel: "加签 Secret（可选）", Hint: "支持加签与不加签两种模式"},
+	{Code: "feishu", Name: "飞书群机器人", NeedTarget: true, NeedSecret: true, TargetLabel: "Webhook 完整 URL", SecretLabel: "签名密钥（可选）", Hint: "支持签名校验"},
+	{Code: "bark", Name: "Bark (iOS)", NeedSecret: true, SecretLabel: "Bark Key", Hint: "通过 api.day.app 推送到 iPhone"},
+	{Code: "telegram", Name: "Telegram 机器人", NeedTarget: true, NeedSecret: true, TargetLabel: "Chat ID", SecretLabel: "Bot Token", Hint: "通过 api.telegram.org 发送，需先把机器人拉进群或发起对话"},
+	{Code: "wecom", Name: "企业微信群机器人", NeedTarget: true, TargetLabel: "Webhook 完整 URL", Hint: "从群机器人的 Webhook 地址复制，面板会 POST markdown 消息"},
+	{
+		Code: "smtp", Name: "SMTP 邮件", NeedTarget: true, OptionalSecret: true,
+		TargetLabel: "SMTP 主机（ host:port，端口可省略）", SecretLabel: "SMTP 密码 / 应用专用密码（无认证可留空）",
+		Hint: "STARTTLS 默认端口 587，SSL/TLS 默认 465；无加密仅建议用于本机中继。",
+		Fields: []NotifierField{
+			{Key: "user", Label: "SMTP 用户名", Placeholder: "通常是邮箱地址；无认证可留空", Type: "text"},
+			{Key: "from", Label: "发件邮箱", Placeholder: "alerts@example.com", Type: "email"},
+			{Key: "to", Label: "收件邮箱", Placeholder: "you@example.com，多个用逗号分隔", Type: "text"},
+			{Key: "tls", Label: "加密方式", Type: "select", Options: []string{"starttls", "tls", "none"}},
+		},
+	},
 }
 
 var notifierKindByCode = func() map[string]NotifierKind {
@@ -321,8 +344,201 @@ func (e *NotifyEngine) sendOne(ctx context.Context, n Notifier, msg NotifyMessag
 			},
 		}
 		return e.postJSON(ctx, endpoint.String(), payload, nil)
+
+	case "smtp":
+		return e.sendSMTP(ctx, n, msg)
 	}
 	return fmt.Errorf("不支持的通知类型: %s", n.Kind)
+}
+
+// smtpTarget 解析 host[:port]，端口省略时按加密方式给默认值。
+func smtpTarget(target, tlsMode string) (string, string, error) {
+	value := strings.TrimSpace(target)
+	if strings.ContainsAny(value, " \t\r\n/@?#") {
+		return "", "", fmt.Errorf("SMTP 主机格式错误：只填 host 或 host:port，不要带 http:// 等前缀")
+	}
+	host, port := value, ""
+	if strings.HasPrefix(value, "[") {
+		end := strings.Index(value, "]")
+		if end < 0 {
+			return "", "", fmt.Errorf("SMTP IPv6 地址缺少右方括号")
+		}
+		host = value[1:end]
+		if rest := strings.TrimSpace(value[end+1:]); rest != "" {
+			if !strings.HasPrefix(rest, ":") {
+				return "", "", fmt.Errorf("SMTP 主机格式错误")
+			}
+			port = rest[1:]
+		}
+	} else if i := strings.LastIndex(value, ":"); i > 0 {
+		host, port = value[:i], value[i+1:]
+	}
+	if host == "" || len(host) > 253 || strings.Contains(host, ":") && net.ParseIP(host) == nil {
+		return "", "", fmt.Errorf("SMTP 主机格式错误：IPv6 请用 [地址]:端口")
+	}
+	for _, r := range host {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '.' || r == '-' || r == '_' || r == ':') {
+			return "", "", fmt.Errorf("SMTP 主机包含非法字符")
+		}
+	}
+	if port == "" {
+		port = "587"
+		if tlsMode == "tls" {
+			port = "465"
+		}
+	}
+	n, err := strconv.Atoi(port)
+	if err != nil || n < 1 || n > 65535 {
+		return "", "", fmt.Errorf("SMTP 端口需在 1～65535 之间")
+	}
+	return host, net.JoinHostPort(host, port), nil
+}
+
+// normalizedNotifierFields 只保留该渠道类型允许的字段，避免把任意 JSON 塞进加密记录。
+func normalizedNotifierFields(kind string, in map[string]string) (map[string]string, error) {
+	out := map[string]string{}
+	if kind != "smtp" {
+		return out, nil
+	}
+	for _, key := range []string{"user", "from", "to", "tls"} {
+		v := strings.TrimSpace(in[key])
+		if len(v) > 254 || strings.ContainsAny(v, "\r\n") {
+			return nil, fmt.Errorf("SMTP 字段 %s 过长或包含换行", key)
+		}
+		out[key] = v
+	}
+	if out["tls"] == "" {
+		out["tls"] = "starttls"
+	}
+	if out["tls"] != "starttls" && out["tls"] != "tls" && out["tls"] != "none" {
+		return nil, fmt.Errorf("SMTP 加密方式必须为 starttls / tls / none")
+	}
+	if out["from"] != "" && !emailRe.MatchString(out["from"]) {
+		return nil, fmt.Errorf("发件邮箱格式不合法")
+	}
+	for _, rcpt := range strings.Split(out["to"], ",") {
+		v := strings.TrimSpace(rcpt)
+		if v != "" && !emailRe.MatchString(v) {
+			return nil, fmt.Errorf("收件邮箱格式不合法: %s", v)
+		}
+	}
+	return out, nil
+}
+
+// smtpMessage 组装带 UTF-8 标题与 base64 正文的纯文本邮件；所有头字段先校验，
+// 不接受 CRLF，避免把通知正文拼进邮件头造成注入。
+func smtpMessage(msg NotifyMessage, from string, recipients []string) ([]byte, error) {
+	if !emailRe.MatchString(from) {
+		return nil, fmt.Errorf("发件邮箱格式不合法")
+	}
+	for _, rcpt := range recipients {
+		if !emailRe.MatchString(rcpt) {
+			return nil, fmt.Errorf("收件邮箱格式不合法: %s", rcpt)
+		}
+	}
+	subject := base64.StdEncoding.EncodeToString([]byte(msg.Title))
+	body := fmt.Sprintf("%s\r\n\r\n%s\r\n\r\n时间：%s\r\n事件：%s", msg.Title, msg.Message, msg.Time, msg.Event)
+	encoded := base64.StdEncoding.EncodeToString([]byte(body))
+	var wrapped strings.Builder
+	for len(encoded) > 76 {
+		wrapped.WriteString(encoded[:76])
+		wrapped.WriteString("\r\n")
+		encoded = encoded[76:]
+	}
+	wrapped.WriteString(encoded)
+	head := "From: <" + from + ">\r\n" +
+		"To: " + strings.Join(recipients, ", ") + "\r\n" +
+		"Subject: =?utf-8?B?" + subject + "?=\r\n" +
+		"MIME-Version: 1.0\r\n" +
+		"Content-Type: text/plain; charset=UTF-8\r\n" +
+		"Content-Transfer-Encoding: base64\r\n\r\n"
+	return []byte(head + wrapped.String() + "\r\n"), nil
+}
+
+func (e *NotifyEngine) sendSMTP(ctx context.Context, n Notifier, msg NotifyMessage) error {
+	f := n.Fields
+	user, from, to, tlsMode := f["user"], f["from"], f["to"], f["tls"]
+	if tlsMode == "" {
+		tlsMode = "starttls"
+	}
+	if tlsMode != "starttls" && tlsMode != "tls" && tlsMode != "none" {
+		return fmt.Errorf("SMTP 加密方式必须为 starttls / tls / none")
+	}
+	if strings.ContainsAny(user+from+to+n.Secret, "\r\n") {
+		return fmt.Errorf("SMTP 字段不能包含换行")
+	}
+	if n.Secret != "" && user == "" {
+		return fmt.Errorf("填写 SMTP 密码时必须同时填写用户名")
+	}
+	recipients := []string{}
+	for _, item := range strings.Split(to, ",") {
+		if v := strings.TrimSpace(item); v != "" {
+			recipients = append(recipients, v)
+		}
+	}
+	if len(recipients) == 0 {
+		return fmt.Errorf("请填写收件邮箱")
+	}
+	host, addr, err := smtpTarget(n.Target, tlsMode)
+	if err != nil {
+		return err
+	}
+	mail, err := smtpMessage(msg, from, recipients)
+	if err != nil {
+		return err
+	}
+
+	var conn net.Conn
+	if tlsMode == "tls" {
+		d := &tls.Dialer{Config: &tls.Config{ServerName: host, MinVersion: tls.VersionTLS12}}
+		conn, err = d.DialContext(ctx, "tcp", addr)
+	} else {
+		conn, err = (&net.Dialer{Timeout: 10 * time.Second}).DialContext(ctx, "tcp", addr)
+	}
+	if err != nil {
+		return fmt.Errorf("连接 SMTP 服务器失败: %v", err)
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
+
+	client, err := smtp.NewClient(conn, host)
+	if err != nil {
+		return fmt.Errorf("SMTP 握手失败: %v", err)
+	}
+	defer func() { _ = client.Quit() }()
+	if tlsMode == "starttls" {
+		if ok, _ := client.Extension("STARTTLS"); !ok {
+			return fmt.Errorf("SMTP 服务器不支持 STARTTLS，请改用 SSL/TLS 或本机无加密中继")
+		}
+		if err := client.StartTLS(&tls.Config{ServerName: host, MinVersion: tls.VersionTLS12}); err != nil {
+			return fmt.Errorf("SMTP STARTTLS 失败: %v", err)
+		}
+	}
+	if n.Secret != "" {
+		if ok, _ := client.Extension("AUTH"); !ok {
+			return fmt.Errorf("SMTP 服务器不支持 AUTH")
+		}
+		if err := client.Auth(smtp.PlainAuth("", user, n.Secret, host)); err != nil {
+			return fmt.Errorf("SMTP 认证失败: %v", err)
+		}
+	}
+	if err := client.Mail(from); err != nil {
+		return err
+	}
+	for _, rcpt := range recipients {
+		if err := client.Rcpt(rcpt); err != nil {
+			return err
+		}
+	}
+	w, err := client.Data()
+	if err != nil {
+		return err
+	}
+	if _, err := io.WriteString(w, string(mail)); err != nil {
+		_ = w.Close()
+		return err
+	}
+	return w.Close()
 }
 
 func priorityFor(level string) int {

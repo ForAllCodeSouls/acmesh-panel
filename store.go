@@ -73,15 +73,17 @@ type RemoteHostView struct {
 	Enabled        bool     `json:"enabled"`
 }
 
-// Notifier 是一个通知渠道。Target 是 base URL 或完整 webhook URL，Secret 是 token。
+// Notifier 是一个通知渠道。Target 是 base URL / 完整 webhook URL / SMTP host:port，Secret 是 token 或密码。
+// Fields 保存按渠道类型区分的非密钥配置（目前用于 SMTP 的 user/from/to/tls），整条记录加密落盘。
 type Notifier struct {
-	ID      string   `json:"id"`
-	Name    string   `json:"name"`
-	Kind    string   `json:"kind"`
-	Target  string   `json:"target"`
-	Secret  string   `json:"secret"`
-	Events  []string `json:"events"`
-	Enabled bool     `json:"enabled"`
+	ID      string            `json:"id"`
+	Name    string            `json:"name"`
+	Kind    string            `json:"kind"`
+	Target  string            `json:"target"`
+	Secret  string            `json:"secret"`
+	Fields  map[string]string `json:"fields,omitempty"`
+	Events  []string          `json:"events"`
+	Enabled bool              `json:"enabled"`
 }
 
 // UpdateState 是面板版本自动检测的持久化配置与最近一次结果。
@@ -868,13 +870,14 @@ func (s *Store) DeleteNotifier(id string) error {
 }
 
 type NotifierView struct {
-	ID           string   `json:"id"`
-	Name         string   `json:"name"`
-	Kind         string   `json:"kind"`
-	TargetMasked string   `json:"target_masked"`
-	SecretMasked string   `json:"secret_masked"`
-	Events       []string `json:"events"`
-	Enabled      bool     `json:"enabled"`
+	ID           string            `json:"id"`
+	Name         string            `json:"name"`
+	Kind         string            `json:"kind"`
+	TargetMasked string            `json:"target_masked"`
+	SecretMasked string            `json:"secret_masked"`
+	Fields       map[string]string `json:"fields,omitempty"` // 非密钥字段；密码只在 Secret 中，永不回显
+	Events       []string          `json:"events"`
+	Enabled      bool              `json:"enabled"`
 }
 
 func (s *Store) ListNotifiers() []NotifierView {
@@ -885,12 +888,19 @@ func (s *Store) ListNotifiers() []NotifierView {
 		if err != nil {
 			continue
 		}
+		fields := map[string]string{}
+		for _, key := range []string{"user", "from", "to", "tls"} {
+			if v := n.Fields[key]; v != "" {
+				fields[key] = v
+			}
+		}
 		out = append(out, NotifierView{
 			ID:           n.ID,
 			Name:         n.Name,
 			Kind:         n.Kind,
 			TargetMasked: mask(n.Target),
 			SecretMasked: mask(n.Secret),
+			Fields:       fields,
 			Events:       n.Events,
 			Enabled:      n.Enabled,
 		})

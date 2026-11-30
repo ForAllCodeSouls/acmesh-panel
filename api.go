@@ -1171,15 +1171,17 @@ func (s *Server) handleNotifyList(w http.ResponseWriter, r *http.Request) {
 }
 
 type notifySaveReq struct {
-	ID         string   `json:"id"`
-	Name       string   `json:"name"`
-	Kind       string   `json:"kind"`
-	Target     string   `json:"target"`
-	Secret     string   `json:"secret"`
-	Events     []string `json:"events"`
-	Enabled    bool     `json:"enabled"`
-	KeepTarget bool     `json:"keep_target"`
-	KeepSecret bool     `json:"keep_secret"`
+	ID         string            `json:"id"`
+	Name       string            `json:"name"`
+	Kind       string            `json:"kind"`
+	Target     string            `json:"target"`
+	Secret     string            `json:"secret"`
+	Fields     map[string]string `json:"fields"`
+	Events     []string          `json:"events"`
+	Enabled    bool              `json:"enabled"`
+	KeepTarget bool              `json:"keep_target"`
+	KeepSecret bool              `json:"keep_secret"`
+	KeepFields bool              `json:"keep_fields"`
 }
 
 func (s *Server) handleNotifySave(w http.ResponseWriter, r *http.Request) {
@@ -1211,6 +1213,7 @@ func (s *Server) handleNotifySave(w http.ResponseWriter, r *http.Request) {
 	id := strings.TrimSpace(req.ID)
 	target := strings.TrimSpace(req.Target)
 	secret := strings.TrimSpace(req.Secret)
+	rawFields := req.Fields
 	if id != "" {
 		old, err := s.store.GetNotifier(id)
 		if err != nil {
@@ -1223,8 +1226,16 @@ func (s *Server) handleNotifySave(w http.ResponseWriter, r *http.Request) {
 		if req.KeepSecret {
 			secret = old.Secret
 		}
+		if req.KeepFields {
+			rawFields = old.Fields
+		}
 	} else {
 		id = randToken(8)
+	}
+	fields, err := normalizedNotifierFields(req.Kind, rawFields)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
 	}
 	if def.NeedTarget && target == "" {
 		writeErr(w, http.StatusBadRequest, "请填写"+def.TargetLabel)
@@ -1234,7 +1245,16 @@ func (s *Server) handleNotifySave(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "请填写"+def.SecretLabel)
 		return
 	}
-	if target != "" {
+	if req.Kind == "smtp" {
+		if _, _, err := smtpTarget(target, fields["tls"]); err != nil {
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		if secret != "" && fields["user"] == "" {
+			writeErr(w, http.StatusBadRequest, "填写 SMTP 密码时必须同时填写用户名")
+			return
+		}
+	} else if target != "" {
 		if _, err := safeURL(target); err != nil {
 			writeErr(w, http.StatusBadRequest, err.Error())
 			return
@@ -1243,7 +1263,7 @@ func (s *Server) handleNotifySave(w http.ResponseWriter, r *http.Request) {
 
 	n := Notifier{
 		ID: id, Name: req.Name, Kind: req.Kind,
-		Target: target, Secret: secret, Events: events, Enabled: req.Enabled,
+		Target: target, Secret: secret, Fields: fields, Events: events, Enabled: req.Enabled,
 	}
 	if err := s.store.PutNotifier(n); err != nil {
 		writeErr(w, http.StatusInternalServerError, "保存通知渠道失败")

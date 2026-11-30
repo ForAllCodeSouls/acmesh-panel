@@ -66,6 +66,7 @@ The full Chinese README has the detailed step-by-step explanation: [README.md](R
 | **v0.1.79** | Backup restore now verifies EAB credentials too (whole-file rejection on any key mismatch, with `secret.key` migration hint and EAB count in preview); notification failure backoff is no longer reset by repeated failures; backup page documents exactly which data is excluded |
 | **v0.1.80** | Corrected the Google EAB guide: direct links to enable the Public CA API, Cloud Shell and the official tutorial; the correct command is `gcloud publicca external-account-keys create` (not the previously shown non-existent command) |
 | **v0.1.81** | ZeroSSL's EAB is explicitly marked optional right under the CA selector; leaving it blank keeps the old behavior (acme.sh obtains EAB using the ACME email). Only Google requires EAB |
+| **v0.1.82** | Added a direct SMTP email notification channel; corrected the misleading ACME email copy — Let's Encrypt stopped expiration emails on 2025-06-04, so use panel notifications or the expiry board |
 
 See [README.md §5.10–5.20](README.md) for details (Chinese; the tables above are the feature summary in each language). The complete HTTP API reference — authentication, read-only token scopes, all endpoints and curl examples — is in [docs/API.md](docs/API.md).
 

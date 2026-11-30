@@ -393,7 +393,7 @@ docker compose up -d
 docker compose ps
 ```
 
-固定版本：把 `.env` 的 `ACMESH_IMAGE_TAG` 改成具体 tag（如 `0.1.81`）。升级不会动数据卷。
+固定版本：把 `.env` 的 `ACMESH_IMAGE_TAG` 改成具体 tag（如 `0.1.82`）。升级不会动数据卷。
 
 「设置 → 面板版本」会自动查询 GitHub 最新 Release：有新版本时版本号后会出现「可更新 vX」按钮，点击跳转到项目主页；网络不通或检测失败时只显示提示，不影响面板使用。
 
@@ -641,10 +641,11 @@ Dynu 免费账户对 DNS 记录条数、以及新建域名的 TXT 记录可能�
 
 ### 5.3 邮箱：全局默认 + 按域名覆盖
 
-- 「通知 → 默认 ACME 通知邮箱」设置全局邮箱，签发时传给 `--accountemail`
+- 「通知 → 默认 ACME 账户邮箱」设置全局邮箱，签发时传给 `--accountemail`
 - 签发时填「ACME 通知邮箱」即该域名专用；**留空自动使用默认邮箱**
 - 证书详情「修改邮箱」可改，清空即恢复默认
 - 换邮箱等于换 ACME 账户，需重新签发才生效；续期沿用原账户
+- **该邮箱不产生面板通知**：Let's Encrypt 已于 2025-06-04 停止发送到期提醒邮件并删除账户邮箱。需要邮件提醒请配置「SMTP 邮件」通知渠道或使用到期看板，详见 [官方公告](https://letsencrypt.org/2025/06/26/expiration-notification-service-has-ended)。
 
 ### 5.4 Webhook 通知
 
@@ -656,6 +657,11 @@ Dynu 免费账户对 DNS 记录条数、以及新建域名的 TXT 记录可能�
 | 钉钉 | 群机器人 Webhook + 可选加签 Secret |
 | 飞书 | 群机器人 Webhook + 可选签名密钥 |
 | Bark | Bark Key |
+| Telegram | Bot Token + Chat ID |
+| 企业微信 | 群机器人 Webhook |
+| SMTP 邮件 | 主机（host:port）+ 用户名 + 密码 + 发件/收件邮箱 + 加密方式 |
+
+**SMTP 邮件示例**：主机 `smtp.example.net:587`，加密方式 `starttls`，用户名与发件邮箱同为 `alerts@example.net`，密码填邮箱服务商生成的**应用专用密码**，收件邮箱可填多个（逗号分隔）。Gmail / QQ 邮箱通常使用 587 + STARTTLS；465 端口选 `tls`；无认证的本机中继可选 `none` 并留空用户名与密码。邮件由面板直接发送，绕过已达替代 CA 邮件通知（如 Let's Encrypt 已停止该类邮件）。渠道密码加密落盘，接口只回掩码。
 
 事件：`cert_issued` / `issue_failed` / `cert_renewed` / `renew_failed` / `cert_expiring`（≤30 天，每天一次）/ `cert_revoked` / `cert_removed` / `cert_deployed` / `security_alert` / `cert_synced` / `sync_failed`。
 

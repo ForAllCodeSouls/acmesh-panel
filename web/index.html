@@ -107,10 +107,11 @@
     <!-- 通知 -->
     <section id="view-notify" class="view hidden">
       <div class="panel">
-        <h3>默认 ACME 通知邮箱</h3>
-        <p class="tiny muted">Let's Encrypt 等 CA 的到期提醒会发到这个邮箱。签发单张证书时可以单独指定，留空则使用这里配置的默认值。</p>
+        <h3>默认 ACME 账户邮箱</h3>
+        <p class="tiny muted">签发时作为 <code>--accountemail</code> 传给 acme.sh，用于注册 / 标识 ACME 账户；签发单张证书时可单独指定，留空则使用这里配置的默认值。</p>
+        <p class="tiny muted mt8"><strong>注意：</strong>Let's Encrypt 已于 2025-06-04 停止发送证书到期提醒邮件，此邮箱不会再收到 LE 的到期通知。需要提前知道证书何时到期，请配置下方通知渠道（支持邮件 SMTP、Webhook、Telegram 等）或使用「运维中心 → 到期看板」。</p>
         <div class="row mt12">
-          <input id="default-email" class="grow" type="email" aria-label="默认 ACME 通知邮箱" placeholder="you@example.com" spellcheck="false">
+          <input id="default-email" class="grow" type="email" aria-label="默认 ACME 账户邮箱" placeholder="you@example.com" spellcheck="false">
           <button class="btn small" id="save-default-email">保存</button>
         </div>
         <p class="hint" id="default-email-source">未设置时，签发不带 --accountemail，使用 acme.sh 安装时配置的账户。</p>

@@ -1373,8 +1373,8 @@
       state.defaultEmail = r.default_email || '';
       $('#default-email').value = state.defaultEmail;
       $('#default-email-source').textContent = state.defaultEmail
-        ? '签发证书留空时，将使用此邮箱作为 ACME 账户邮箱。修改后需重新签发才会应用到证书。'
-        : '未设置时，签发不带 --accountemail，使用 acme.sh 安装时配置的账户。';
+        ? '签发证书留空时，将使用此邮箱作为 ACME 账户邮箱。修改后需重新签发才会应用到证书；Let\'s Encrypt 已不再发送到期提醒邮件。'
+        : '未设置时，签发不带 --accountemail，使用 acme.sh 安装时配置的账户；Let\'s Encrypt 已不再发送到期提醒邮件。';
       renderNotifiers();
       const cat = state.notifyCatalog;
       $('#event-help').innerHTML = (cat?.events || []).map((e) =>
@@ -1428,7 +1428,7 @@
     const box = $('#notifier-list');
     box.innerHTML = '';
     if (!state.notifiers.length) {
-      box.innerHTML = '<div class="empty"><p>还没有通知渠道</p><p class="tiny muted">添加 Gotify 或通用 Webhook 后，签发 / 续期 / 失败 / 临期都能同步到手机</p></div>';
+      box.innerHTML = '<div class="empty"><p>还没有通知渠道</p><p class="tiny muted">添加 SMTP 邮件、Gotify 或通用 Webhook 后，签发 / 续期 / 失败 / 临期都能及时收到</p></div>';
       return;
     }
     for (const n of state.notifiers) {
@@ -1442,7 +1442,7 @@
             <span class="chip">${esc(kindLabel(n.kind))}</span>
             <span class="chip ${n.enabled ? 'green' : ''}">${n.enabled ? '启用' : '停用'}</span>
           </div>
-          <div class="tiny muted mono mt3">${esc(n.target_masked || '—')}${n.secret_masked ? ' · ' + esc(n.secret_masked) : ''}</div>
+          <div class="tiny muted mono mt3">${esc(n.target_masked || '—')}${n.secret_masked ? ' · ' + esc(n.secret_masked) : ''}${n.kind === 'smtp' && n.fields?.to ? ' → ' + esc(n.fields.to) : ''}</div>
           <div class="cert-meta">${evs || '<span class="chip">未订阅事件</span>'}</div>
         </div>
         <button class="btn small" data-act="test" title="发送一条测试消息">测试</button>
@@ -1498,6 +1498,7 @@
         <label for="nt-secret">${existing ? 'Token / 密钥（留空保持不变）' : 'Token / 密钥'}</label>
         <input id="nt-secret" type="password" value="" autocomplete="off" spellcheck="false">
       </div>
+      <div id="nt-fields"></div>
       <div class="section-title">订阅事件</div>
       <div class="event-grid" id="nt-events">
         ${events.map((e) => `
@@ -1513,10 +1514,21 @@
     const syncKind = () => {
       const def = kinds.find((k) => k.code === kindSel.value) || {};
       $('#nt-target-field').classList.toggle('hidden', !def.need_target);
-      $('#nt-secret-field').classList.toggle('hidden', !def.need_secret);
+      $('#nt-secret-field').classList.toggle('hidden', !(def.need_secret || def.optional_secret));
       $('#nt-hint').textContent = def.hint || '';
       $('#nt-target').placeholder = def.target_label || '';
       $('#nt-secret').placeholder = def.secret_label || '';
+      const extra = (def.fields || []).map((f) => {
+        const val = existing?.fields?.[f.key] || (f.key === 'tls' ? 'starttls' : '');
+        const label = existing && f.type !== 'select' ? `${f.label}（留空保持不变）` : f.label;
+        const id = `nt-f-${f.key}`;
+        if (f.type === 'select') {
+          const opts = (f.options || []).map((o) => `<option value="${esc(o)}"${val === o ? ' selected' : ''}>${esc(o)}</option>`).join('');
+          return `<div class="field"><label for="${id}">${esc(label)}</label><select id="${id}" data-field="${esc(f.key)}">${opts}</select></div>`;
+        }
+        return `<div class="field"><label for="${id}">${esc(label)}</label><input id="${id}" data-field="${esc(f.key)}" type="${f.type || 'text'}" value="${esc(val)}" placeholder="${esc(f.placeholder || '')}" spellcheck="false" autocomplete="off"></div>`;
+      }).join('');
+      $('#nt-fields').innerHTML = extra;
     };
     kindSel.addEventListener('change', syncKind);
     syncKind();
@@ -1525,16 +1537,20 @@
     $('#nt-go').addEventListener('click', async () => {
       const targetVal = $('#nt-target').value.trim();
       const secretVal = $('#nt-secret').value.trim();
+      const fields = {};
+      $$('#nt-fields [data-field]').forEach((i) => { fields[i.dataset.field] = i.value.trim(); });
       const body = {
         id: existing?.id || '',
         name: $('#nt-name').value.trim(),
         kind: kindSel.value,
         target: targetVal,
         secret: secretVal,
+        fields,
         events: $$('#nt-events [data-event]:checked').map((i) => i.dataset.event),
         enabled: $('#nt-enabled').checked,
         keep_target: !!existing && !targetVal,
         keep_secret: !!existing && !secretVal,
+        keep_fields: !!existing && Object.values(fields).every((v) => !v),
       };
       if (!body.name) { toast('请填写渠道名称', 'err'); return; }
       try {

@@ -364,7 +364,7 @@ check('远程与规则弹窗 label 均关联控件', (() => {
   return noFor(remote).length === 0 && noFor(sync).length === 0;
 })());
 check('静态搜索框有无障碍标签', html.includes('aria-label="搜索证书域名"')
-  && html.includes('aria-label="默认 ACME 通知邮箱"'));
+  && html.includes('aria-label="默认 ACME 账户邮箱"'));
 check('HTTPS 静态文案与静默断连一致', html.includes('静默断连')
   && html.includes('docker compose up -d') && !html.includes('重启即可临时关闭'));
 check('CI 运行 Go 单测', fs.readFileSync(path.join(root, '.github/workflows/ci.yml'), 'utf8').includes('go test ./...'));
@@ -424,8 +424,8 @@ check('批量签发与证书链校验', goFeaturesApi.includes('handleIssueBatch
   && goFeaturesApi.includes('certKeyMatch('));
 check('ACME 账户摘要不泄露私钥', goFeaturesApi.includes('func scanACMEAccounts(')
   && goFeaturesApi.includes('KeyFingerprint') && !goFeaturesApi.includes('PrivateKey:'));
-check('通知渠道扩展 Telegram 与企业微信', goNotify.includes('{"telegram"')
-  && goNotify.includes('{"wecom"') && goNotify.includes('case "telegram"')
+check('通知渠道扩展 Telegram 与企业微信', goNotify.includes('Code: "telegram"')
+  && goNotify.includes('Code: "wecom"') && goNotify.includes('case "telegram"')
   && goNotify.includes('case "wecom"'));
 check('CSV 导出覆盖审计/任务/同步/配置变更', ['audit', 'jobs', 'sync', 'diff'].every((k) =>
   goFeaturesApi.includes('case "' + k + '"')) && goFeaturesApi.includes('\\xef\\xbb\\xbf'));
@@ -612,5 +612,17 @@ check('ZeroSSL 的 EAB 明确标注可留空且仍为可选',
   && goApi.includes('"zerossl", "ZeroSSL", false, true')
   && app.includes('ZeroSSL 的 EAB 可留空')
   && apiDoc.includes('留空时 acme.sh 会用请求里的 ACME 邮箱自动向 ZeroSSL 获取 EAB'));
+
+// v0.1.82：SMTP 邮件渠道与默认邮箱文案修正。
+check('默认邮箱文案不再承诺 CA 到期邮件', html.includes('默认 ACME 账户邮箱')
+  && !html.includes('默认 ACME 通知邮箱')
+  && html.includes('2025-06-04')
+  && apiDoc.includes('Let\'s Encrypt 已停止到期邮件'));
+check('SMTP 邮件渠道加密存储且支持字段表单', goNotify.includes('Code: "smtp"')
+  && goNotify.includes('func (e *NotifyEngine) sendSMTP')
+  && goNotify.includes('smtpMessage(') && goNotify.includes('normalizedNotifierFields(')
+  && goApi.includes('smtpTarget(target, fields["tls"])')
+  && goStore.includes('json:"fields,omitempty"')
+  && app.includes('nt-fields') && app.includes('keep_fields'));
 
 console.log(`web UI checks: ${passed} passed`);
