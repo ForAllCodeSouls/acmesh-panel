@@ -203,3 +203,58 @@ func TestCertImportHandler(t *testing.T) {
 		t.Fatalf("导入后扫描异常: %+v %v", certs, err)
 	}
 }
+
+// ARI 外联必须拒绝内网地址，并返回已校验 IP 供建连 pin 住（防 DNS rebinding）。
+func TestARISafeURLPinsPublicIP(t *testing.T) {
+	for _, raw := range []string{
+		"http://example.com/ari",
+		"https://user:pass@example.com/ari",
+		"https://127.0.0.1/ari",
+		"https://[::1]/ari",
+		"https://10.0.0.1/ari",
+		"https://192.168.1.1/ari",
+		"https://169.254.169.254/ari",
+	} {
+		if _, _, err := ariSafeURL(raw); err == nil {
+			t.Fatalf("应拒绝不安全 ARI 地址 %q", raw)
+		}
+	}
+	u, ip, err := ariSafeURL("https://1.1.1.1/ari/abc")
+	if err != nil || u == "" || ip == nil || ip.String() != "1.1.1.1" {
+		t.Fatalf("公网字面量应返回可 pin 的 IP: u=%q ip=%v err=%v", u, ip, err)
+	}
+}
+
+// 同一证书的并发 Query 应共享一次外部调用的结果，而不是各自打 CA。
+func TestARIQueryCoalescesConcurrentCalls(t *testing.T) {
+	a := NewARIService()
+	want := ARIWindow{Start: time.Now().Add(time.Hour), End: time.Now().Add(2 * time.Hour)}
+	call := &ariCall{done: make(chan struct{}), window: want}
+	a.mu.Lock()
+	a.inflight["letsencrypt|coalesce-id"] = call
+	a.mu.Unlock()
+
+	results := make(chan ARIWindow, 2)
+	for i := 0; i < 2; i++ {
+		go func() {
+			w, _, err := a.Query(context.Background(), "letsencrypt", "coalesce-id")
+			if err != nil {
+				results <- ARIWindow{}
+				return
+			}
+			results <- w
+		}()
+	}
+	time.Sleep(20 * time.Millisecond) // 等两个调用都进入等待点
+	a.mu.Lock()
+	delete(a.inflight, "letsencrypt|coalesce-id")
+	close(call.done)
+	a.mu.Unlock()
+
+	for i := 0; i < 2; i++ {
+		got := <-results
+		if !got.Start.Equal(want.Start) || !got.End.Equal(want.End) {
+			t.Fatalf("并发调用未共享结果: %+v", got)
+		}
+	}
+}

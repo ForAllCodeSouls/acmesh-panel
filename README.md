@@ -76,7 +76,7 @@ English / 日本語 版为精简指南，覆盖部署与日常使用所需的全
 | 分类 | 能力 |
 |---|---|
 | **登录认证** | 单账号 + PBKDF2-HMAC-SHA256（600k 次迭代）；智能会话 Cookie（HTTP 下普通 `HttpOnly` Cookie，确认 HTTPS 时自动带 `Secure` + `SameSite=Lax`）；CSRF Token + 智能同源校验（按主机名比较、兼容反代改写 Host，零开关）；5 次失败按 IP 指数退避锁定；可选「保持登录」90 天；环境变量仅首次初始化账号密码，之后可在设置页修改并持久保存，无 Web 注册入口 |
-| **HTTPS 强制（可选）** | 设置 → 系统运行可开启「仅允许 HTTPS 访问」：HTTP 直连（页面与 API）静默断连、等同访问空端口（`/api/health` 放行给容器健康检查），反代需透传 `X-Forwarded-Proto: https`；`ACME_PANEL_FORCE_HTTPS=0` 可应急关闭 |
+| **HTTPS 强制（可选）** | 设置 → 系统运行可开启「仅允许 HTTPS 访问」：HTTP 直连（页面与 API）静默断连、等同访问空端口（`/api/health` 放行给容器健康检查），反代需透传 `X-Forwarded-Proto: https` 且来源可信（跨机反代配 `ACME_PANEL_TRUST_PROXY_IPS`）；`ACME_PANEL_FORCE_HTTPS=0` 可应急关闭 |
 | **证书管理** | 扫描 acme.sh home，解析 x509：SAN、签发者、有效期、密钥类型、剩余天数、过期告警 |
 | **签发** | DNS API 自动验证，支持泛域名；内置 43 家 DNS 服务商（见 [5.2 服务商清单](#52-签发证书)），每家都带官网直达链接，字段与 acme.sh 官方脚本逐一核对；ECC 256/384、RSA 2048/4096 |
 | **邮箱** | 全局默认 ACME 邮箱 + 按域名覆盖，留空自动回落 |
@@ -104,7 +104,7 @@ English / 日本語 版为精简指南，覆盖部署与日常使用所需的全
 | **只读令牌** | `X-API-Token` 访问 GET 端点，可限定范围；仅存哈希，明文只显示一次 |
 | **计划任务** | 续期/更新检测/备份/临期提醒/记录清理集中展示状态与下次执行时间 |
 | **通知扩展** | 新增 Telegram 机器人与企业微信群机器人（原支持钉钉/飞书等） |
-| **界面语言** | 简中 / English / 日本語 一键切换，仅翻译界面文案 |
+| **界面语言** | 简中 / English / 日本語 一键切换：导航、标题、统计与主要静态按钮/标签已翻译；域名、日志、动态提示等业务内容保持原文 |
 | **CSV 导出** | 审计 / 任务 / 同步 / 配置变更四类数据可导出 |
 
 ## 2. 环境要求
@@ -865,6 +865,7 @@ gofmt -w *.go && go vet ./...
 | `ACME_PANEL_FORCE_HTTPS` | 未设置 | **可选**，覆盖「仅允许 HTTPS 访问」界面开关。`1` 强制开启（HTTP 直连静默断连，同空端口）、`0` 强制关闭（应急恢复）；未设置时以界面开关为准。设置后界面不可再改该开关。改完必须 `docker compose up -d`，`restart` 不刷新 env |
 | `ACME_PANEL_TRUST_PROXY` | `0` | **可选**，只影响限流按哪个 IP 统计；不影响 HTTP/HTTPS 登录。反代可信时才开，读取 `X-Forwarded-For` |
 | `ACME_PANEL_TRUST_PROXY_HOPS` | `1` | 可信代理层数；从 XFF 右侧取第 N 个地址，默认取代理写入的真实客户端 |
+| `ACME_PANEL_TRUST_PROXY_IPS` | 空 | **可选**，可信反代来源 IP/CIDR（逗号分隔）；回环地址默认可信，无需配置。跨机反代必须填写，否则其透传的 `X-Forwarded-Proto: https` 不生效，开启强制 HTTPS 后会连不上 |
 | `ACME_PANEL_ALLOW_LOCAL_WEBHOOK` | `0` | 仅供本地端到端测试；设为 `1` 时允许 Webhook 指向本机 / 内网（生产勿开） |
 | `ACME_PANEL_CRON` | `1` | 每日自动续期检测开关（关闭后仍按设定时间检查临期） |
 | `ACME_PANEL_PARALLEL` | `2` | 任务并发数 |
@@ -879,7 +880,7 @@ gofmt -w *.go && go vet ./...
 |---|---|
 | 密码存储 | PBKDF2-HMAC-SHA256（600k 次），随机盐，恒定时间比对 |
 | 会话 | 内存会话 + 智能 Cookie：HTTP 直连为普通 `HttpOnly` Cookie；反代透传 `X-Forwarded-Proto: https`（或直连 TLS）时自动带 `Secure` + `SameSite=Lax`。空闲与最长有效期双重限制，登录即换 ID；会话只存内存，**面板重启后需重新登录**（浏览器留着旧 Cookie 时会静默回到干净的登录页） |
-| HTTPS / HSTS | 面板只提供 HTTP，HTTPS 由 nginx/Caddy 终结；HSTS 只在确认 HTTPS 时下发，纯 HTTP 不下发，避免配错一次把 HTTP 站点锁死一年，Cookie/HSTS 无需开关。可选的「仅允许 HTTPS 访问」是独立开关：开启后 HTTP 直连被静默断连（同空端口）、`/api/health` 例外，反代须透传 `X-Forwarded-Proto: https`；`ACME_PANEL_FORCE_HTTPS=0` + `docker compose up -d` 是应急恢复入口 |
+| HTTPS / HSTS | 面板只提供 HTTP，HTTPS 由 nginx/Caddy 终结；HSTS 只在确认 HTTPS 时下发，纯 HTTP 不下发，避免配错一次把 HTTP 站点锁死一年，Cookie/HSTS 无需开关。可选的「仅允许 HTTPS 访问」是独立开关：开启后 HTTP 直连被静默断连（同空端口）、`/api/health` 例外，反代须透传 `X-Forwarded-Proto: https`，且来源必须可信（回环默认可信，跨机反代配 `ACME_PANEL_TRUST_PROXY_IPS`），伪造该头不能绕过断连；`ACME_PANEL_FORCE_HTTPS=0` + `docker compose up -d` 是应急恢复入口 |
 | CSRF | 状态变更接口校验 Token；同源校验按主机名比较、忽略端口/协议，兼容 `X-Forwarded-Host`；公网主机名明确时跨站请求被拒，反代隐去公网名时不误拦登录 |
 | 暴力破解 | 按 IP + 用户名的指数退避锁定，安全事件推送通知 |
 | 凭证 | DNS 凭证、通知渠道、远程主机密码/私钥 AES-256-GCM 加密落盘；API 只回掩码；日志按值脱敏 |

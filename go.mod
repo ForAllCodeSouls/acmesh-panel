@@ -2,10 +2,12 @@ module github.com/example/acmesh-panel
 
 go 1.26.0
 
+toolchain go1.26.11
+
 require (
-	github.com/pkg/sftp v1.13.9
+	github.com/pkg/sftp v1.13.13
 	golang.org/x/crypto v0.59.0
-	modernc.org/sqlite v1.63.0
+	modernc.org/sqlite v1.64.0
 )
 
 require (

@@ -70,15 +70,10 @@ func (s *Server) handleMetrics(w http.ResponseWriter, r *http.Request) {
 			`{status="`+prometheusEscape(k)+`"}`, strconv.Itoa(jobCounts[k]))
 	}
 
-	st := s.store.Snapshot()
-	syncFail := 0
-	for _, e := range st.SyncEvents {
-		if e.Result == "fail" {
-			syncFail++
-		}
-	}
-	metricLine(w, "acmesh_panel_sync_events_total", "Recent sync events by result", "counter",
-		`{result="fail"}`, strconv.Itoa(syncFail))
+	syncFail := s.store.RecentSyncFailures()
+	// 这是「近期窗口内的失败数」，会随记录裁剪而下降，不能声明为 counter。
+	metricLine(w, "acmesh_panel_recent_sync_failures", "Recent sync failures in retained window", "gauge",
+		"", strconv.Itoa(syncFail))
 	metricLine(w, "acmesh_panel_notify_failures_total", "Pending notification delivery failures",
 		"gauge", "", strconv.Itoa(s.store.CountNotifyFailures()))
 }

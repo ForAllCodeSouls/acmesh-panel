@@ -105,11 +105,13 @@ check('刷新按当前页加载', /state\.view === 'notify'[\s\S]*state\.view ==
 check('切换视图复位滚动', app.includes("window.scrollTo({ top: 0, behavior: 'auto' })"));
 check('签发按钮只在证书页显示', app.includes("$('#issue-btn').classList.toggle('hidden', v !== 'certs')"));
 check('远程主机空状态文案已修正', app.includes('可点「立即同步」手动同步'));
-check('远程同步新增默认关闭的强制勾选', html.includes('id="remote-force"') && html.includes('id="remote-push" type="button">立即同步')
+check('远程同步新增默认关闭的强制勾选', html.includes('id="remote-force"') && html.includes('id="remote-push"')
+  && html.includes('data-i18n="sync.run"')
   && app.includes("const force = $('#remote-force').checked") && app.includes('by_content: true'));
 check('远程同步提示文案改为按证书内容对比', html.includes('面板读取目标机器上证书文件里的 CN/SAN')
   && app.includes('by_content: true') && app.includes('remote_seen_count'));
-check('页签改名为远程同步', html.includes('>远程同步</button>') && !html.includes('>远程推送</button>'));
+check('页签改名为远程同步', html.includes('data-i18n="sync.remote">远程同步</button>')
+  && !html.includes('>远程推送</button>'));
 check('远程目录输入框已删除', !html.includes('id="remote-file-dir"') && !app.includes('remote-file-dir'));
 check('远程目录直接读主机配置', html.includes('目录直接读取主机配置')
   && app.includes("body: { host_id: hostID }") && goApi.includes('listRemoteFiles(s.store, h, h.RemoteDir)'));
@@ -244,8 +246,8 @@ check('JS/CSS 不缓存（避免旧前端文案）', goMain.includes('strings.Ha
   && goMain.includes('strings.HasSuffix(r.URL.Path, ".css")') && goMain.includes('"no-store"'));
 check('首页资源带版本号，绕开反代旧缓存', goMain.includes('__VER__')
   && fs.readFileSync(path.join(root, 'web', 'index.html'), 'utf8').includes('/app.js?v=__VER__'));
-check('Cookie 智能加固（HTTPS 才 Secure+Lax）', goApi.includes('if requestIsHTTPS(r)')
-  && goApi.includes('c.Secure = true') && goApi.includes('c.SameSite = http.SameSiteLaxMode'));
+check('Cookie 加固（一律 SameSite=Lax，HTTPS 才 Secure）', goApi.includes('if requestIsHTTPS(r)')
+  && goApi.includes('c.Secure = true') && goApi.includes('SameSite: http.SameSiteLaxMode'));
 check('同源校验智能恢复（按主机名兼容反代）', goAuth.includes('func sameOrigin(r *http.Request) bool {')
   && goAuth.includes('isInternalHost') && goAuth.includes('X-Forwarded-Host'));
 const goNotify = fs.readFileSync(path.join(root, 'notify.go'), 'utf8');
@@ -624,5 +626,23 @@ check('SMTP 邮件渠道加密存储且支持字段表单', goNotify.includes('C
   && goApi.includes('smtpTarget(target, fields["tls"])')
   && goStore.includes('json:"fields,omitempty"')
   && app.includes('nt-fields') && app.includes('keep_fields'));
+
+// v0.1.83：静态文案 i18n 三语键集合必须一致，避免切换语言后回退到中文。
+check('静态文案 i18n 键三语一致', (() => {
+  const m = app.match(/const I18N_MORE = \{([\s\S]*?)\n  \};/);
+  if (!m) return false;
+  const labels = ['    zh: {', '    en: {', '    ja: {'];
+  const sets = labels.map((label, i) => {
+    const start = m[1].indexOf(label);
+    const end = i + 1 < labels.length ? m[1].indexOf(labels[i + 1]) : m[1].length;
+    if (start < 0 || end < 0) return new Set();
+    return new Set(Array.from(m[1].slice(start, end).matchAll(/'([^']+)':/g), (x) => x[1]));
+  });
+  if (sets.some((s) => s.size === 0)) return false;
+  return sets[0].size === sets[1].size && sets[0].size === sets[2].size
+    && Array.from(sets[0]).every((k) => sets[1].has(k) && sets[2].has(k));
+})());
+check('静态文案已接入 data-i18n 渲染', app.includes("$$('[data-i18n]')")
+  && (html.match(/data-i18n=/g) || []).length >= 50);
 
 console.log(`web UI checks: ${passed} passed`);

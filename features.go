@@ -164,14 +164,80 @@ func (s *Store) SetACMEAccounts(accounts []ACMEAccount) error {
 	return s.mutateState(func(st *State) { st.ACMEAccounts = append([]ACMEAccount(nil), accounts...) })
 }
 
-func (s *Store) MarkTokenUsed(id string) {
-	_ = s.mutateState(func(st *State) {
-		for i := range st.APITokens {
-			if st.APITokens[i].ID == id {
-				st.APITokens[i].LastUsed = time.Now()
-			}
+// ---- 请求热路径轻量访问器 ----
+// Snapshot() 会深拷贝全部凭证密文与记录数组，仅适用于配置修改/备份等冷路径。
+// 白名单校验、令牌校验、指标抓取属于每次请求都会走的热路径，只取所需字段。
+
+func (s *Store) IPAllowlistView() ([]string, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return append([]string(nil), s.state.IPAllowlist...), s.state.AllowLocalBypass
+}
+
+func (s *Store) APITokenViews() []APIToken {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return append([]APIToken(nil), s.state.APITokens...)
+}
+
+func (s *Store) RecentSyncFailures() int {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	n := 0
+	for _, e := range s.state.SyncEvents {
+		if e.Result == "fail" {
+			n++
 		}
-	})
+	}
+	return n
+}
+
+// tokenUsageThrottle 限制同一令牌 LastUsed 的落库频率。
+// Prometheus 等客户端可能每秒抓取一次；60 秒精度足以满足「上次使用」展示需求。
+const tokenUsageThrottle = 60 * time.Second
+
+// MarkTokenUsed 只写 token_usage 表，不再重写整份 State（含全部加密凭证）。
+func (s *Store) MarkTokenUsed(id string) {
+	now := time.Now()
+	s.tokenUseMu.Lock()
+	if s.tokenUseCache == nil {
+		s.tokenUseCache = make(map[string]time.Time)
+	}
+	if last, ok := s.tokenUseCache[id]; ok && now.Sub(last) < tokenUsageThrottle {
+		s.tokenUseMu.Unlock()
+		return
+	}
+	s.tokenUseCache[id] = now
+	s.tokenUseMu.Unlock()
+	if s.db == nil {
+		return
+	}
+	_, _ = s.db.Exec(`INSERT INTO token_usage(token_id,last_used,uses) VALUES(?,?,1) `+
+		`ON CONFLICT(token_id) DO UPDATE SET last_used=excluded.last_used, uses=token_usage.uses+1`,
+		id, now.Format(time.RFC3339Nano))
+}
+
+// TokenLastUsedAll 一次性读取所有令牌的最近使用时间，供令牌列表合并展示。
+func (s *Store) TokenLastUsedAll() map[string]time.Time {
+	out := map[string]time.Time{}
+	if s.db == nil {
+		return out
+	}
+	rows, err := s.db.Query(`SELECT token_id,last_used FROM token_usage`)
+	if err != nil {
+		return out
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, raw string
+		if rows.Scan(&id, &raw) != nil {
+			continue
+		}
+		if t, err := time.Parse(time.RFC3339Nano, raw); err == nil {
+			out[id] = t
+		}
+	}
+	return out
 }
 
 // ---------------- 记录表（Diff / 自检 / 备份）----------------
@@ -555,7 +621,9 @@ func parseIntDefault(s string, def int) int {
 
 // ---------------- 入口中间件 ----------------
 
-// requireIPAllowlist 在所有入口最外层生效：白名单命中前不暴露面板是否存在。
+// requireIPAllowlist 在所有入口最外层生效，命中白名单前阻断业务处理。
+// 这里刻意返回明确的 403 JSON，便于被挡在外的管理员定位策略；「不暴露面板存在」
+// 由 HTTPS-only 的静默断连负责（HTTP 直连不返回任何响应）。
 // /api/health 始终放行，避免容器健康检查因 IP 策略被判为不健康。
 func (s *Server) requireIPAllowlist(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -563,9 +631,9 @@ func (s *Server) requireIPAllowlist(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		st := s.store.Snapshot()
+		list, allowLocal := s.store.IPAllowlistView()
 		ip := clientIP(r, s.cfg.TrustProxy)
-		if !ipAllowed(ip, st.IPAllowlist, st.AllowLocalBypass) {
+		if !ipAllowed(ip, list, allowLocal) {
 			s.store.Audit("", ip, "ip_blocked", r.URL.Path)
 			writeErr(w, http.StatusForbidden, "访问来源不在允许列表内")
 			return
@@ -588,7 +656,7 @@ func (s *Server) requireRead(h http.HandlerFunc) http.HandlerFunc {
 				}
 			}
 			if raw != "" {
-				for _, t := range s.store.Snapshot().APITokens {
+				for _, t := range s.store.APITokenViews() {
 					if tokenMatches(t, raw) && tokenScopeAllowed(t.Scopes, r.URL.Path) {
 						s.store.MarkTokenUsed(t.ID)
 						h(w, r)

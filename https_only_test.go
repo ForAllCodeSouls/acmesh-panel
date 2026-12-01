@@ -87,8 +87,9 @@ func TestRequireHTTPSMiddleware(t *testing.T) {
 	})
 	h := srv.requireHTTPS(ok)
 
-	call := func(path, xfp, origin string) *silentDropWriter {
+	call := func(remote, path, xfp, origin string) *silentDropWriter {
 		r := httptest.NewRequest(http.MethodGet, path, nil)
+		r.RemoteAddr = remote
 		if xfp != "" {
 			r.Header.Set("X-Forwarded-Proto", xfp)
 		}
@@ -101,7 +102,7 @@ func TestRequireHTTPSMiddleware(t *testing.T) {
 	}
 
 	// 未开启：HTTP 一切正常，不发生断连。
-	if w := call("/api/session", "", ""); w.closed || w.code != http.StatusOK || w.body.String() != "passed" {
+	if w := call("192.0.2.1:1234", "/api/session", "", ""); w.closed || w.code != http.StatusOK || w.body.String() != "passed" {
 		t.Fatalf("未开启时 HTTP 应放行，得到 closed=%v code=%d body=%q", w.closed, w.code, w.body.String())
 	}
 	if err := st.SetForceHTTPS(true); err != nil {
@@ -110,23 +111,35 @@ func TestRequireHTTPSMiddleware(t *testing.T) {
 
 	// 开启后 HTTP 页面与接口都被静默断连：没有任何响应字节，也没有说明页。
 	for _, path := range []string{"/", "/api/session"} {
-		w := call(path, "", "")
+		w := call("192.0.2.1:1234", path, "", "")
 		if !w.closed || w.body.Len() != 0 || w.code != 0 {
 			t.Fatalf("%s 应静默断连（无响应），得到 closed=%v code=%d body=%q", path, w.closed, w.code, w.body.String())
 		}
 	}
 
 	// 健康检查放行，避免容器因策略切换判定服务失活。
-	if w := call("/api/health", "", ""); w.closed || w.code != http.StatusOK {
+	if w := call("192.0.2.1:1234", "/api/health", "", ""); w.closed || w.code != http.StatusOK {
 		t.Fatalf("健康检查应放行，得到 closed=%v code=%d", w.closed, w.code)
 	}
 
-	// 经可信反代（XFP=https）放行；浏览器明确 http 来源时不视为 HTTPS。
-	if w := call("/api/session", "https", "https://acme.example.net"); w.closed || w.code != http.StatusOK {
+	// 经同机可信反代（XFP=https）放行；浏览器明确 http 来源时不视为 HTTPS。
+	if w := call("127.0.0.1:54321", "/api/session", "https", "https://acme.example.net"); w.closed || w.code != http.StatusOK {
 		t.Fatalf("HTTPS 反代请求应放行，得到 closed=%v code=%d", w.closed, w.code)
 	}
-	if w := call("/api/session", "https", "http://38.76.218.20:8800"); !w.closed {
+	if w := call("127.0.0.1:54321", "/api/session", "https", "http://203.0.113.10:8800"); !w.closed {
 		t.Fatal("http 来源即使 XFP=https 也应静默断连")
+	}
+
+	// 外部直连伪造 XFP=https：来源不可信，必须静默断连（原策略绕过点）。
+	if w := call("203.0.113.10:54321", "/api/session", "https", "https://acme.example.net"); !w.closed {
+		t.Fatal("不可信来源伪造 XFP=https 不应绕过 HTTPS-only")
+	}
+	// 显式配置的可信代理网段可放行跨机反代。
+	origNets := trustedProxyNets
+	trustedProxyNets = parseTrustedProxyNets("203.0.113.0/24")
+	t.Cleanup(func() { trustedProxyNets = origNets })
+	if w := call("203.0.113.10:54321", "/api/session", "https", "https://acme.example.net"); w.closed || w.code != http.StatusOK {
+		t.Fatalf("已配置的可信代理应放行，得到 closed=%v code=%d", w.closed, w.code)
 	}
 }
 

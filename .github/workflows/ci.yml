@@ -16,12 +16,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: 检出代码
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
-      - name: 安装 Go 1.26
-        uses: actions/setup-go@v5
+      - name: 安装 Go 1.26.11
+        uses: actions/setup-go@v7
         with:
-          go-version: '1.26'
+          # 与 go.mod 的 toolchain 指令、Dockerfile 构建阶段保持一致；
+          # 该补丁版本包含标准库安全修复，避免每次 CI 构建基线漂移。
+          go-version: '1.26.11'
           cache: false # 依赖较少，关闭缓存避免首次构建卡在缓存恢复
 
       - name: 格式 / 静态检查 / 构建
@@ -33,15 +35,21 @@ jobs:
           CGO_ENABLED=0 go build -trimpath -buildvcs=false \
             -ldflags "-s -w -X main.appVersion=ci" -o /tmp/build/acmesh-panel .
 
+      - name: 竞态检测（go test -race）
+        run: go test -race ./...
+
+      - name: 依赖漏洞扫描（govulncheck）
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.1.4 ./...
+
       - name: 安装 Python / Node
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: '3.12'
 
       - name: 安装 Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
-          node-version: '20'
+          node-version: '22'
 
       - name: 前端选择器一致性检查
         run: node tests/ui-check.js

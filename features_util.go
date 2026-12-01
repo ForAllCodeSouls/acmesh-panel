@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/csv"
 	"encoding/hex"
 	"log"
@@ -55,16 +56,92 @@ type RetryScheduler struct {
 	stop    chan struct{}
 	trigger chan struct{}
 	jobs    *JobManager
+	store   *Store
 	policy  func() RetryPolicy
 }
 
 func NewRetryScheduler(jobs *JobManager, policy func() RetryPolicy) *RetryScheduler {
 	rs := &RetryScheduler{
 		queue: map[string]*retryEntry{}, stop: make(chan struct{}),
-		trigger: make(chan struct{}, 1), jobs: jobs, policy: policy,
+		trigger: make(chan struct{}, 1), jobs: jobs, store: jobs.store, policy: policy,
 	}
 	go rs.loop()
+	rs.load()
+	// 启动后立即检查一次到期的重试项（重启期间可能已经过期）。
+	select {
+	case rs.trigger <- struct{}{}:
+	default:
+	}
 	return rs
+}
+
+// ---- 重试队列持久化 ----
+// 只存任务 ID / 次数 / 时间 / 错误摘要，不含凭证；凭证仍由 jobs 表的加密 EnvBlob 持有。
+
+func (rs *RetryScheduler) db() *sql.DB {
+	if rs.store == nil {
+		return nil
+	}
+	return rs.store.DB()
+}
+
+func (rs *RetryScheduler) persistPut(e *retryEntry) {
+	db := rs.db()
+	if db == nil {
+		return
+	}
+	_, _ = db.Exec(`INSERT INTO retry_queue(job_id,attempt,next_at,error,created_at) VALUES(?,?,?,?,?) `+
+		`ON CONFLICT(job_id) DO UPDATE SET attempt=excluded.attempt, next_at=excluded.next_at, `+
+		`error=excluded.error, created_at=excluded.created_at`,
+		e.JobID, e.Attempt, e.NextAt.Format(time.RFC3339Nano), e.Error, e.CreatedAt.Format(time.RFC3339Nano))
+}
+
+func (rs *RetryScheduler) persistDelete(jobID string) {
+	db := rs.db()
+	if db == nil {
+		return
+	}
+	_, _ = db.Exec(`DELETE FROM retry_queue WHERE job_id=?`, jobID)
+}
+
+// load 恢复未执行的重试项。任务已不存在、或已被认领重试的旧队列项直接丢弃，
+// 避免重启后对同一失败任务重复签发。
+func (rs *RetryScheduler) load() {
+	db := rs.db()
+	if db == nil {
+		return
+	}
+	rows, err := db.Query(`SELECT job_id,attempt,next_at,error,created_at FROM retry_queue`)
+	if err != nil {
+		return
+	}
+	defer rows.Close()
+	stale := []string{}
+	for rows.Next() {
+		var id, nextRaw, errMsg, createdRaw string
+		var attempt int
+		if rows.Scan(&id, &attempt, &nextRaw, &errMsg, &createdRaw) != nil {
+			continue
+		}
+		next, e1 := time.Parse(time.RFC3339Nano, nextRaw)
+		created, e2 := time.Parse(time.RFC3339Nano, createdRaw)
+		if e1 != nil || e2 != nil {
+			continue
+		}
+		j := rs.jobs.Get(id)
+		if j == nil || j.retried {
+			stale = append(stale, id)
+			continue
+		}
+		e := &retryEntry{JobID: id, Attempt: attempt, NextAt: next, Error: errMsg, CreatedAt: created}
+		rs.queue[id] = e
+		rs.order = append(rs.order, id)
+	}
+	// SQLite 单连接：必须等 Query 的 rows 关闭后再执行 DELETE，否则自锁。
+	_ = rows.Close()
+	for _, id := range stale {
+		rs.persistDelete(id)
+	}
 }
 
 func (rs *RetryScheduler) loop() {
@@ -98,6 +175,9 @@ func (rs *RetryScheduler) drain() {
 	rs.order = filterOrder(rs.order, rs.queue)
 	rs.mu.Unlock()
 	for _, e := range due {
+		// 先删除持久化项再认领：即使 Retry 因任务已被手动处理而拒绝，
+		// 队列也不会在下次启动时重复尝试同一任务（避免重复签发）。
+		rs.persistDelete(e.JobID)
 		_, _ = rs.jobs.Retry(e.JobID)
 	}
 }
@@ -123,16 +203,19 @@ func (rs *RetryScheduler) Schedule(jobID string, attempt int, errMsg string) boo
 		delay = p.MaxDelay
 	}
 	rs.mu.Lock()
-	defer rs.mu.Unlock()
 	if _, exists := rs.queue[jobID]; exists {
+		rs.mu.Unlock()
 		return false
 	}
-	rs.queue[jobID] = &retryEntry{
+	e := &retryEntry{
 		JobID: jobID, Attempt: attempt + 1,
 		NextAt: time.Now().Add(time.Duration(delay) * time.Second),
 		Error:  errMsg, CreatedAt: time.Now(),
 	}
+	rs.queue[jobID] = e
 	rs.order = append(rs.order, jobID)
+	rs.mu.Unlock()
+	rs.persistPut(e)
 	select {
 	case rs.trigger <- struct{}{}:
 	default:
@@ -145,6 +228,7 @@ func (rs *RetryScheduler) Cancel(jobID string) {
 	delete(rs.queue, jobID)
 	rs.order = filterOrder(rs.order, rs.queue)
 	rs.mu.Unlock()
+	rs.persistDelete(jobID)
 }
 
 func (rs *RetryScheduler) Snapshot() []retryEntry {
@@ -173,8 +257,15 @@ func (m *JobManager) RetryQueue() []retryEntry {
 
 // ---------------- 自动备份调度 ----------------
 
+// sameISOWeek 按 ISO 周判断，避免 weekly 补跑在同一周重复执行。
+func sameISOWeek(a, b time.Time) bool {
+	ay, aw := a.ISOWeek()
+	by, bw := b.ISOWeek()
+	return ay == by && aw == bw
+}
+
 // backupLoop 每分钟检查一次是否到达配置的备份时间。
-// 同一天/同一周只执行一次；配置的 LastRun 持久化，重启不会重复备份。
+// 同一天/同一周只执行一次；重启错过整点后，当天/当周首次检查会补跑。
 func (s *Server) backupLoop(ctx context.Context) {
 	t := time.NewTicker(1 * time.Minute)
 	defer t.Stop()
@@ -188,14 +279,22 @@ func (s *Server) backupLoop(ctx context.Context) {
 				continue
 			}
 			now := time.Now()
-			if now.Hour() != cfg.Hour {
-				continue
-			}
-			if cfg.Interval == "weekly" && now.Weekday() != time.Monday {
-				continue
-			}
-			if cfg.LastRun.Format("2006-01-02") == now.Format("2006-01-02") {
-				continue
+			if cfg.Interval == "weekly" {
+				// 周一之后仍可补跑当周备份；周日属于下一周，等周一再执行。
+				if now.Weekday() < time.Monday {
+					continue
+				}
+				if !cfg.LastRun.IsZero() && sameISOWeek(cfg.LastRun, now) {
+					continue
+				}
+			} else {
+				// 不再限定「整点那一分钟」：重启错过配置小时后首次检查即补跑。
+				if now.Hour() < cfg.Hour {
+					continue
+				}
+				if cfg.LastRun.Format("2006-01-02") == now.Format("2006-01-02") {
+					continue
+				}
 			}
 			rec, err := s.createBackup("auto", cfg.IncludeCerts)
 			cfg.LastRun = now

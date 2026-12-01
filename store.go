@@ -165,6 +165,10 @@ type Store struct {
 	aead  cipher.AEAD
 
 	auditMu sync.Mutex
+
+	// tokenUseMu / tokenUseCache 节流令牌 LastUsed 落库，防止高频只读抓取写放大。
+	tokenUseMu    sync.Mutex
+	tokenUseCache map[string]time.Time
 }
 
 func loadOrCreateKey(path string) ([]byte, error) {

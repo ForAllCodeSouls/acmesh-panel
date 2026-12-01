@@ -298,3 +298,110 @@ func TestEABStandardBase64Normalization(t *testing.T) {
 		}
 	}
 }
+
+// acme.sh 缺失属永久性错误，不自动重试；但任务仍必须完整收尾：
+// SSE __done__、onDone 通知钩子、终态落盘与历史日志缺一不可。
+func TestAcmeMissingJobFinishes(t *testing.T) {
+	st, err := NewStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.db.Close()
+	m := NewJobManager(&ACME{Bin: "/nonexistent-acme.sh"}, st, 1)
+	done := make(chan string, 1)
+	m.onDone = func(j *Job) { done <- j.ID }
+
+	j := m.Start("issue", "签发 example.com", "example.com", "", nil, []string{"--issue"})
+	_, events, cancel := m.Subscribe(j.ID)
+	defer cancel()
+	drainJobs(m)
+
+	select {
+	case id := <-done:
+		if id != j.ID {
+			t.Fatalf("通知钩子拿到错误任务: %s", id)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("acme.sh 缺失时 onDone 未触发")
+	}
+
+	m.mu.Lock()
+	status, ended, errMsg := j.Status, j.Ended, j.Error
+	logs := append([]string(nil), j.logs...)
+	m.mu.Unlock()
+	if status != "failed" || ended.IsZero() || errMsg != errAcmeMissing.Error() {
+		t.Fatalf("任务终态不完整: status=%s ended=%v err=%q", status, ended, errMsg)
+	}
+	seenLog := false
+	for _, line := range logs {
+		if line == "__done__:failed" {
+			seenLog = true
+		}
+	}
+	if !seenLog {
+		t.Fatal("历史日志缺少 __done__ 标记")
+	}
+
+	deadline := time.After(3 * time.Second)
+	seenSSE := false
+	for !seenSSE {
+		select {
+		case line := <-events:
+			if line == "__done__:failed" {
+				seenSSE = true
+			}
+		case <-deadline:
+			t.Fatal("SSE 未收到 __done__")
+		}
+	}
+}
+
+// 退避队列跨重启恢复；已认领重试的任务不得再次排期，避免重复签发。
+func TestRetryQueuePersistsAcrossRestart(t *testing.T) {
+	st, err := NewStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	m1 := NewJobManager(&ACME{Bin: "/nonexistent-acme.sh"}, st, 1)
+	j := &Job{
+		ID: "retry-persist-1", Kind: "issue", Title: "签发 example.com",
+		Domain: "example.com", Status: "failed", Ended: time.Now(),
+		retryArgs: []string{"--issue"}, retryEnv: map[string]string{},
+	}
+	addJob(m1, j)
+	m1.savePersisted()
+
+	policy := RetryPolicy{Enabled: true, MaxAttempts: 3, BaseDelay: 300, MaxDelay: 600}
+	rs1 := NewRetryScheduler(m1, func() RetryPolicy { return policy })
+	defer rs1.Close()
+	if !rs1.Schedule(j.ID, 0, "temporary failure") {
+		t.Fatal("退避排期失败")
+	}
+	var n int
+	if err := st.DB().QueryRow(`SELECT COUNT(*) FROM retry_queue WHERE job_id=?`, j.ID).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("队列未落库: n=%d err=%v", n, err)
+	}
+
+	// 模拟进程重启：任务与队列分别重新加载。
+	m2 := NewJobManager(&ACME{Bin: "/nonexistent-acme.sh"}, st, 1)
+	rs2 := NewRetryScheduler(m2, func() RetryPolicy { return policy })
+	defer rs2.Close()
+	got := rs2.Snapshot()
+	if len(got) != 1 || got[0].JobID != j.ID || got[0].Attempt != 1 {
+		t.Fatalf("重启后队列未恢复: %+v", got)
+	}
+
+	// 手动重试已认领原任务：重启后旧队列项必须丢弃。
+	m1.mu.Lock()
+	j.retried = true
+	m1.mu.Unlock()
+	m1.savePersisted()
+	m3 := NewJobManager(&ACME{Bin: "/nonexistent-acme.sh"}, st, 1)
+	rs3 := NewRetryScheduler(m3, func() RetryPolicy { return policy })
+	defer rs3.Close()
+	if rest := rs3.Snapshot(); len(rest) != 0 {
+		t.Fatalf("已认领任务的旧队列项应丢弃: %+v", rest)
+	}
+}

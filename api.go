@@ -92,10 +92,11 @@ func (s *Server) setCookie(w http.ResponseWriter, r *http.Request, id string, lo
 		Path:     "/",
 		HttpOnly: true,
 		MaxAge:   maxAge,
+		// Lax 在 HTTP/HTTPS 下都安全，且能挡住跨站顶层导航之外的 CSRF。
+		SameSite: http.SameSiteLaxMode,
 	}
 	if requestIsHTTPS(r) {
 		c.Secure = true
-		c.SameSite = http.SameSiteLaxMode
 	}
 	http.SetCookie(w, c)
 }
@@ -107,10 +108,10 @@ func (s *Server) clearCookie(w http.ResponseWriter, r *http.Request) {
 		Path:     "/",
 		HttpOnly: true,
 		MaxAge:   -1,
+		SameSite: http.SameSiteLaxMode,
 	}
 	if requestIsHTTPS(r) {
 		c.Secure = true
-		c.SameSite = http.SameSiteLaxMode
 	}
 	http.SetCookie(w, c)
 }
@@ -183,8 +184,12 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		d := s.limit.Fail(key)
 		s.store.Audit(req.Username, ip, "login_failed", "密码或用户名错误")
 		if d > 0 {
-			s.notify.Send("security_alert", "⛔ 登录失败次数过多", fmt.Sprintf(
-				"来源 %s 尝试登录账号 %s 连续失败，已锁定 %d 秒。", ip, req.Username, int(d.Seconds())))
+			// 安全告警异步发送：多个渠道的最坏耗时不再计入登录响应。
+			// 审计日志已同步落库；通知失败由 NotifyEngine 的失败队列兜底。
+			if s.notify != nil {
+				go s.notify.Send("security_alert", "⛔ 登录失败次数过多", fmt.Sprintf(
+					"来源 %s 尝试登录账号 %s 连续失败，已锁定 %d 秒。", ip, req.Username, int(d.Seconds())))
+			}
 			w.Header().Set("Retry-After", fmt.Sprintf("%d", int(d.Seconds())))
 			writeErr(w, http.StatusTooManyRequests, fmt.Sprintf("失败次数过多，已锁定 %d 秒", int(d.Seconds())))
 			return

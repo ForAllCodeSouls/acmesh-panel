@@ -153,6 +153,7 @@ systemd ユニット例および macOS / Windows の手順は中国語版 README
 | `ACME_PANEL_FORCE_HTTPS` | 未設定 | **任意**。HTTPS 限定スイッチを上書き。`1` 強制オン（HTTP をサイレント切断・空ポート相当）、`0` 強制オフ（非常時復旧）。未設定なら Web の設定値を使用。設定時は UI から変更不可。変更後は `docker compose up -d` が必要（`restart` では env が更新されない） |
 | `ACME_PANEL_TRUST_PROXY` | `0` | **任意**。レート制限の IP 判定にのみ影響し、HTTP/HTTPS ログインには無関係。完全に信頼できるリバースプロキシのみで `X-Forwarded-For` を信頼 |
 | `ACME_PANEL_TRUST_PROXY_HOPS` | `1` | 信頼するプロキシの段数（XFF の右から N 番目） |
+| `ACME_PANEL_TRUST_PROXY_IPS` | 空 | **任意**。信頼するプロキシの送信元 IP/CIDR（カンマ区切り）。ループバックは既定で信頼。別ホストのプロキシは必ず指定してください（未指定だと `X-Forwarded-Proto: https` が無視され、HTTPS 限定で接続できなくなります） |
 | `ACME_PANEL_ALLOW_LOCAL_WEBHOOK` | `0` | ローカル e2e テスト専用；ループバック / LAN 向け Webhook を許可（本番では禁止） |
 | `ACME_PANEL_CRON` | `1` | 日次更新スケジューラの ON/OFF |
 | `ACME_PANEL_PARALLEL` | `2` | タスク並列数 |

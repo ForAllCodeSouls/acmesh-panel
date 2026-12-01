@@ -255,7 +255,7 @@ X-ACMESH-Panel-Signature: sha256=<hex>
 | GET | `/api/schedules` | 会话 | 统一计划任务与下次执行时间 |
 | GET | `/api/export.csv?kind=audit\|jobs\|sync\|diff` | 会话 | CSV 导出，带 UTF-8 BOM；`kind=audit` 另接受 `q` / `action` / `user` / `ip` / `from` / `to` 筛选，上限 5000 条 |
 
-`GET /api/metrics` 输出 `acmesh_panel_up`、`acmesh_panel_build_info`、`acmesh_panel_certificates{status=...}`、`acmesh_panel_cert_min_days_left`、`acmesh_panel_jobs{status=...}`、`acmesh_panel_sync_events_total{result="fail"}`、`acmesh_panel_notify_failures_total`。不含域名、IP、私钥与任务标题。
+`GET /api/metrics` 输出 `acmesh_panel_up`、`acmesh_panel_build_info`、`acmesh_panel_certificates{status=...}`、`acmesh_panel_cert_min_days_left`、`acmesh_panel_jobs{status=...}`、`acmesh_panel_recent_sync_failures`（近期窗口内的失败数，gauge，可随记录裁剪下降）、`acmesh_panel_notify_failures_total`。不含域名、IP、私钥与任务标题。
 
 ## 7. 安全中心
 

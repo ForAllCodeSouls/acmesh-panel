@@ -149,6 +149,7 @@ A systemd unit example and macOS/Windows instructions are in the Chinese README 
 | `ACME_PANEL_FORCE_HTTPS` | unset | **Optional**; overrides the HTTPS-only UI switch. `1` force on (HTTP silently dropped, like an unused port), `0` force off (emergency recovery); unset uses the saved UI setting. When set, the UI toggle is locked. Requires `docker compose up -d` after change; `restart` does not refresh env |
 | `ACME_PANEL_TRUST_PROXY` | `0` | **Optional**; only chooses the IP used by rate limiting, never affects HTTP/HTTPS login. Trust `X-Forwarded-For` only behind a fully trusted reverse proxy |
 | `ACME_PANEL_TRUST_PROXY_HOPS` | `1` | Number of trusted proxy hops (taken right-to-left from XFF) |
+| `ACME_PANEL_TRUST_PROXY_IPS` | empty | **Optional**; trusted proxy source IPs/CIDRs (comma-separated). Loopback is trusted by default. A cross-host proxy MUST be listed here, otherwise its `X-Forwarded-Proto: https` is ignored and HTTPS-only will lock you out |
 | `ACME_PANEL_ALLOW_LOCAL_WEBHOOK` | `0` | Local e2e testing only; allows webhooks to loopback/LAN (never in production) |
 | `ACME_PANEL_CRON` | `1` | Daily renewal scheduler on/off |
 | `ACME_PANEL_PARALLEL` | `2` | Task concurrency |

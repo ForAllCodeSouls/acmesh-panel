@@ -2,6 +2,32 @@
 
 本文件遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [0.1.83] - 2026-12-02
+
+### 安全
+- **HTTPS-only 不再被伪造 XFP 绕过**：`X-Forwarded-Proto: https` 只有来自可信代理才生效；回环地址默认可信，跨机反代需配置 `ACME_PANEL_TRUST_PROXY_IPS`（IP/CIDR 列表）。外部直连伪造该头仍会被静默断连，HSTS 与 Secure Cookie 也不会被误触发。注意：启用强制 HTTPS 后，跨机反代必须配置该变量，否则面板会连不上；应急恢复仍是 `ACME_PANEL_FORCE_HTTPS=0` + `docker compose up -d`。
+- **证书归档跳过符号链接**：`filepath.Walk` 得到的符号链接直接跳过，避免 `os.Open` 跟随链接把 `AcmeHome` 外的文件打进 `-certs.tar.gz`。
+- **ARI 外联防 DNS rebinding**：`ariSafeURL` 校验后返回已确认的公网 IP，HTTP 建连时 pin 住该 IP；禁止重定向，拒绝内网/多播地址。同一证书的并发查询合并为一次外部调用。
+- **Cookie 一律 `SameSite=Lax`**：HTTP 与 HTTPS 下都带 Lax；`Secure` 仍只在确认 HTTPS 时设置。
+
+### 稳定性
+- **acme.sh 缺失时任务完整收尾**：原先直接 return 导致 SSE 无 `__done__`、通知/持久化钩子不触发；现统一走 `finish()` 并标记为永久性错误，不排入自动重试。
+- **失败任务退避队列持久化**：新增 `retry_queue` 表，重启后恢复未执行的重试；任务已认领（`retried` 一并持久化）或已不存在的队列项丢弃，避免重复签发。队列只存 ID/时间/错误，凭证仍由 `jobs` 表加密保存。
+- **自动备份补跑**：不再只在配置小时那一分钟执行；重启错过整点后当天首次检查即补跑，周备份按 ISO 周去重。手动与自动备份共用单飞锁，避免并发写同一批文件。
+- **登录锁定告警异步发送**：多个通知渠道的最坏耗时不再计入登录响应；审计仍同步落库，通知失败由失败队列兜底。
+
+### 性能
+- **请求热路径不再重写整份 State**：只读令牌的 `LastUsed` 改写入独立 `token_usage` 表并节流 60 秒；IP 白名单、令牌校验与指标抓取改用轻量访问器，不再深拷贝全部凭证密文。
+- **到期看板 ARI 并发化**：证书之间最多 4 路并发（按原顺序输出），同一证书的并发请求合并；单张失败不影响其它证书。
+
+### 工程与可维护性
+- **依赖与基础镜像升级**：Alpine 3.21（已 EOL）→ 3.23，acme.sh 3.1.1 → 3.1.7，`pkg/sftp` 1.13.9 → 1.13.13，`modernc.org/sqlite` 1.63.0 → 1.64.0；`go.mod` 固定 `toolchain go1.26.11`，CI/发布/Dockerfile 同步。`govulncheck` 当前为 0 个漏洞。
+- **CI 升级**：新增 `go test -race` 与 `govulncheck` 步骤，Node 20（EOL）→ 22，全部 Actions 升到当前主版本；发布流程在版本变化时自动回写 `install.sh` 的 `VERSION`（`[skip ci]` 防止自循环）。
+- **指标语义修正**：`acmesh_panel_sync_events_total` 原用 counter 但值会随记录裁剪下降，改为 gauge 并更名 `acmesh_panel_recent_sync_failures`；使用旧指标名的告警规则需同步调整。
+- **计划任务时间修正**：`6h` 更新周期不再显示为 `daily`，按真实周期与上次检测时间推算下次运行；`startup` 显示「下次启动时」。
+- **白名单说明与实际行为对齐**：明确白名单命中返回 403 JSON 用于排障，「不暴露面板存在」由 HTTPS-only 的静默断连负责。
+- **静态界面文案三语覆盖**：导航分组、标题、统计标签与主要静态按钮/标签接入 `data-i18n`，zh/en/ja 字典键一致性加入前端断言；域名、日志与动态提示仍保持原文。README 说明改为与实际覆盖范围一致。
+
 ## [0.1.82] - 2026-11-30
 
 ### 新增

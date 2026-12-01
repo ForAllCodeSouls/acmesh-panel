@@ -6,7 +6,7 @@
 # ---------------------------------------------------------------------------
 
 # ---------- 构建阶段 ----------
-FROM --platform=$BUILDPLATFORM golang:1.26-alpine AS build
+FROM --platform=$BUILDPLATFORM golang:1.26.11-alpine AS build
 ARG TARGETOS=linux
 ARG TARGETARCH=amd64
 ARG VERSION=dev
@@ -23,9 +23,9 @@ RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
       -o /out/acmesh-panel .
 
 # ---------- 运行阶段 ----------
-FROM alpine:3.21
+FROM alpine:3.23
 
-ARG ACME_SH_VERSION=3.1.1
+ARG ACME_SH_VERSION=3.1.7
 ARG VERSION=dev
 
 LABEL org.opencontainers.image.title="acmesh-panel" \

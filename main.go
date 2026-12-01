@@ -12,6 +12,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -29,6 +30,7 @@ type Config struct {
 	ResetCredentials bool
 	TrustProxy       bool
 	TrustHops        int
+	TrustedProxyIPs  string
 	Cron             bool
 	DefaultCA        string
 	Email            string
@@ -62,6 +64,7 @@ func loadConfig() Config {
 		ResetCredentials: envBool("ACME_PANEL_RESET_CREDENTIALS", false),
 		TrustProxy:       envBool("ACME_PANEL_TRUST_PROXY", false),
 		TrustHops:        parseInt(env("ACME_PANEL_TRUST_PROXY_HOPS", "1")),
+		TrustedProxyIPs:  env("ACME_PANEL_TRUST_PROXY_IPS", ""),
 		Cron:             envBool("ACME_PANEL_CRON", true),
 		DefaultCA:        env("ACME_PANEL_CA", "letsencrypt"),
 		Email:            env("ACME_PANEL_EMAIL", ""),
@@ -78,6 +81,7 @@ func loadConfig() Config {
 		c.TrustHops = 0
 	}
 	trustedProxyHops = c.TrustHops
+	trustedProxyNets = parseTrustedProxyNets(c.TrustedProxyIPs)
 	return c
 }
 
@@ -95,6 +99,9 @@ type Server struct {
 	ari    *ARIService
 	boot   time.Time
 	static http.Handler
+
+	// backupRunMu 保证手动备份与自动补跑不会同时写同一批备份文件。
+	backupRunMu sync.Mutex
 }
 
 func main() {

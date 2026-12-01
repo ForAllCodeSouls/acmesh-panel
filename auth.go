@@ -243,6 +243,68 @@ func (l *Limiter) Reset(key string) {
 // 取最右侧值（代理写入的真实客户端）；链上每多一层可信代理，就向左多跳一格。
 var trustedProxyHops = 1
 
+// trustedProxyNets 是「允许通过 X-Forwarded-Proto 声明 HTTPS」的来源网段。
+// 回环地址默认可信（同机 nginx/Caddy 反代）；跨机反代必须通过
+// ACME_PANEL_TRUST_PROXY_IPS 显式声明来源，否则外部直连只要伪造一个
+// X-Forwarded-Proto: https 就能绕过「仅允许 HTTPS」的静默断连策略。
+var trustedProxyNets = defaultTrustedProxyNets()
+
+func defaultTrustedProxyNets() []*net.IPNet {
+	out := make([]*net.IPNet, 0, 2)
+	for _, cidr := range []string{"127.0.0.0/8", "::1/128"} {
+		if _, n, err := net.ParseCIDR(cidr); err == nil {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+// parseTrustedProxyNets 解析额外可信反代来源（逗号/分号/空格分隔，IP 或 CIDR）。
+// 回环地址始终可信；非法条目直接跳过，避免配置错误把同机反代也锁死。
+func parseTrustedProxyNets(raw string) []*net.IPNet {
+	out := defaultTrustedProxyNets()
+	for _, item := range strings.FieldsFunc(raw, func(r rune) bool {
+		return r == ',' || r == ';' || r == ' ' || r == '\t'
+	}) {
+		item = strings.TrimSpace(item)
+		if item == "" {
+			continue
+		}
+		if strings.Contains(item, "/") {
+			if _, n, err := net.ParseCIDR(item); err == nil {
+				out = append(out, n)
+			}
+			continue
+		}
+		if ip := net.ParseIP(item); ip != nil {
+			bits := 128
+			if ip.To4() != nil {
+				bits = 32
+			}
+			out = append(out, &net.IPNet{IP: ip, Mask: net.CIDRMask(bits, bits)})
+		}
+	}
+	return out
+}
+
+// requestFromTrustedProxy 判断请求是否来自可信反向代理。
+func requestFromTrustedProxy(r *http.Request) bool {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = strings.Trim(r.RemoteAddr, "[]")
+	}
+	ip := net.ParseIP(strings.TrimSpace(host))
+	if ip == nil {
+		return false
+	}
+	for _, n := range trustedProxyNets {
+		if n.Contains(ip) {
+			return true
+		}
+	}
+	return false
+}
+
 func clientIP(r *http.Request, trustProxy bool) string {
 	if trustProxy {
 		if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
@@ -321,6 +383,10 @@ func requestIsHTTPS(r *http.Request) bool {
 	}
 	xfp := strings.TrimSpace(r.Header.Get("X-Forwarded-Proto"))
 	if xfp == "" {
+		return false
+	}
+	// 只有可信反代写下的 XFP 才算数；外部直连伪造的 XFP 不得绕过 HTTPS-only。
+	if !requestFromTrustedProxy(r) {
 		return false
 	}
 	parts := strings.Split(xfp, ",")

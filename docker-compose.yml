@@ -28,7 +28,8 @@ services:
       # =1 强制开启（HTTP 直连含页面/API 全部断连，/api/health 例外）
       # =0 强制关闭（反代漏传 XFP 把自己锁在外面时的应急恢复）
       # 留空则使用 Web「设置 → 系统运行」里保存的开关（默认关闭）
-      # 生效前提：nginx/Caddy 必须向面板透传 X-Forwarded-Proto: https
+      # 生效前提：nginx/Caddy 必须向面板透传 X-Forwarded-Proto: https，
+      #           且请求必须来自可信反代（回环地址默认可信；跨机反代见下方 TRUST_PROXY_IPS）
       # 恢复铁律：设 =0 后要 `docker compose up -d`，restart 不刷新 env
       ACME_PANEL_FORCE_HTTPS: "${ACME_PANEL_FORCE_HTTPS:-}"
 
@@ -43,6 +44,10 @@ services:
       # 若启用「安全中心 → IP 白名单」且有反代，必须开 TRUST_PROXY，否则白名单看到的是代理 IP
       ACME_PANEL_TRUST_PROXY: "${ACME_PANEL_TRUST_PROXY:-0}"
       ACME_PANEL_TRUST_PROXY_HOPS: "${ACME_PANEL_TRUST_PROXY_HOPS:-1}"
+      # 可信反代来源 IP/CIDR（逗号/分号分隔）：回环默认可信，无需填写；
+      # 跨机反代（nginx 在另一台机器或另一容器）必须填其来源地址，
+      # 否则该代理透传的 XFP=https 不生效，开启强制 HTTPS 后会连不上。
+      ACME_PANEL_TRUST_PROXY_IPS: "${ACME_PANEL_TRUST_PROXY_IPS:-}"
 
       # ---- 签发与同步 -------------------------------------------------------
       # 自动续期：1 开启（面板内置调度，每 12 小时 acme.sh --cron），0 关闭

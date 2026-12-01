@@ -288,3 +288,50 @@ func TestGroupBatchDomains(t *testing.T) {
 		t.Fatalf("未保持输入顺序: %v", got)
 	}
 }
+
+// 热路径访问器只取所需字段：令牌使用时间走独立表并节流，不再重写整份 State。
+func TestHotPathStateAccessors(t *testing.T) {
+	st, err := NewStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	if err := st.SetAPITokens([]APIToken{{ID: "tok-hot", Name: "hot", Prefix: "acmp_hot", Hash: "abc", Enabled: true}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetIPAllowlist([]string{"203.0.113.0/24"}); err != nil {
+		t.Fatal(err)
+	}
+	_ = st.mutateState(func(s *State) {
+		s.SyncEvents = []SyncEvent{{Result: "fail"}, {Result: "ok"}, {Result: "fail"}}
+	})
+
+	for i := 0; i < 10; i++ {
+		st.MarkTokenUsed("tok-hot")
+	}
+	var uses int
+	if err := st.DB().QueryRow(`SELECT uses FROM token_usage WHERE token_id=?`, "tok-hot").Scan(&uses); err != nil {
+		t.Fatal(err)
+	}
+	if uses != 1 {
+		t.Fatalf("60 秒内的重复请求应节流，期望 uses=1，得到 %d", uses)
+	}
+	last := st.TokenLastUsedAll()
+	if last["tok-hot"].IsZero() {
+		t.Fatal("令牌使用时间未写入独立表")
+	}
+	if got := st.Snapshot().APITokens[0].LastUsed; !got.IsZero() {
+		t.Fatalf("热路径不应重写 State 里的令牌记录，得到 %v", got)
+	}
+
+	list, _ := st.IPAllowlistView()
+	list[0] = "mutated"
+	again, _ := st.IPAllowlistView()
+	if len(again) != 1 || again[0] != "203.0.113.0/24" {
+		t.Fatalf("白名单访问器返回了内部 slice: %v", again)
+	}
+	if got := st.RecentSyncFailures(); got != 2 {
+		t.Fatalf("轻量同步失败统计应为 2，得到 %d", got)
+	}
+}

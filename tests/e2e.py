@@ -248,7 +248,7 @@ def main():
         c.csrf = j.get("csrf")
         sc = " ".join(hd.get("set-cookie", []))
         check("Cookie HttpOnly", "HttpOnly" in sc, sc)
-        check("HTTP 下 Cookie 为普通 Cookie（不带 SameSite）", "SameSite" not in sc and "samesite" not in sc, sc)
+        check("HTTP 下 Cookie 也带 SameSite=Lax", "SameSite=Lax" in sc, sc)
         check("HTTP 下 Cookie 不带 Secure", "; Secure" not in sc and "; secure" not in sc, sc)
         check("登录返回 CSRF token", bool(c.csrf))
 

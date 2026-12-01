@@ -458,6 +458,7 @@ type persistedJob struct {
 	Ended   time.Time `json:"ended"`
 	Manual  bool      `json:"manual"`
 	Attempt int       `json:"attempt,omitempty"`
+	Retried bool      `json:"retried,omitempty"` // 已被手动/自动重试认领，重启后不得再次排期
 	Logs    []string  `json:"logs"`
 
 	// 重试参数：args 不含凭证可明文；env 含凭证，经 store 的 AEAD 加密后存 EnvBlob。
@@ -493,7 +494,7 @@ func (m *JobManager) loadPersisted() {
 			ID: p.ID, Kind: p.Kind, Title: p.Title, Domain: p.Domain,
 			Status: p.Status, Preview: p.Preview, Error: p.Error,
 			Created: p.Created, Started: p.Started, Ended: p.Ended,
-			Manual: p.Manual, logs: p.Logs, attempt: p.Attempt,
+			Manual: p.Manual, logs: p.Logs, attempt: p.Attempt, retried: p.Retried,
 			retryArgs: p.Args, reissue: p.Reissue,
 		}
 		// 重试凭证以密文落盘，恢复时用同一把密钥与任务 ID 作为 AAD 解封；
@@ -629,7 +630,7 @@ func (m *JobManager) savePersistedLocked() {
 			Status: j.Status, Preview: j.Preview, Error: j.Error,
 			Created: j.Created, Started: j.Started, Ended: j.Ended,
 			Manual: j.Manual, Logs: append([]string(nil), j.logs...), Attempt: j.attempt,
-			Args: append([]string(nil), j.retryArgs...), Reissue: j.reissue,
+			Retried: j.retried, Args: append([]string(nil), j.retryArgs...), Reissue: j.reissue,
 		}
 		if len(j.retryEnv) > 0 && m.store != nil {
 			if plain, e := json.Marshal(j.retryEnv); e == nil {
@@ -781,12 +782,13 @@ func (m *JobManager) run(j *Job, env map[string]string, args []string) {
 	defer func() { <-m.sem }()
 
 	if _, err := os.Stat(m.acme.Bin); err != nil {
+		// 必须走统一的 finish()：否则 SSE 收不到 __done__、通知/持久化钩子不触发、
+		// 任务列表也无法看到终态。二进制缺失属永久性错误，禁止自动重试。
 		m.mu.Lock()
-		j.Status = "failed"
-		j.Error = errAcmeMissing.Error()
-		j.Started, j.Ended = time.Now(), time.Now()
+		j.noAutoRetry = true
 		m.mu.Unlock()
 		m.push(j, "✗ "+errAcmeMissing.Error())
+		m.finish(j, "failed", errAcmeMissing.Error())
 		return
 	}
 

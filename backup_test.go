@@ -1,12 +1,17 @@
 package main
 
 import (
+	"archive/tar"
 	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -36,6 +41,79 @@ func TestRestoreCapsSyncEvents(t *testing.T) {
 	// AllSyncEvents 是倒序，保留的应是最新的 120 条（事件 180..299）。
 	if !strings.Contains(got[0].Rule, "299") || !strings.Contains(got[len(got)-1].Rule, "180") {
 		t.Fatalf("保留的不是最新 120 条: 首=%s 尾=%s", got[0].Rule, got[len(got)-1].Rule)
+	}
+}
+
+// 证书归档不得跟随符号链接，把 AcmeHome 之外的文件带出备份边界。
+func TestCertBackupSkipsSymlinks(t *testing.T) {
+	root := t.TempDir()
+	acmeHome := filepath.Join(root, "acme")
+	dataDir := filepath.Join(root, "data")
+	for _, dir := range []string{acmeHome, dataDir} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(acmeHome, "cert.pem"), []byte("NORMAL-CERT"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	secret := filepath.Join(root, "outside-secret.txt")
+	if err := os.WriteFile(secret, []byte("TOP-SECRET-OUTSIDE"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(secret, filepath.Join(acmeHome, "leak.pem")); err != nil {
+		t.Skipf("当前环境无法创建符号链接，跳过: %v", err)
+	}
+
+	st, err := NewStore(dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	srv := &Server{store: st, cfg: Config{AcmeHome: acmeHome, DataDir: dataDir}}
+	rec, err := srv.createBackup("manual", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tgzName := strings.TrimSuffix(rec.Name, ".json") + "-certs.tar.gz"
+	f, err := os.Open(filepath.Join(dataDir, "backups", tgzName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	gz, err := gzip.NewReader(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer gz.Close()
+	var contents, names []string
+	tr := tar.NewReader(gz)
+	for {
+		h, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := io.ReadAll(tr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		names = append(names, h.Name)
+		contents = append(contents, string(b))
+	}
+	joined := strings.Join(contents, "\n")
+	if strings.Contains(joined, "TOP-SECRET-OUTSIDE") {
+		t.Fatalf("证书归档泄漏了 AcmeHome 外的文件: %q", names)
+	}
+	if !strings.Contains(joined, "NORMAL-CERT") {
+		t.Fatalf("正常证书未入包: %q", names)
+	}
+	for _, n := range names {
+		if n == "leak.pem" {
+			t.Fatal("符号链接不应作为归档条目出现")
+		}
 	}
 }
 

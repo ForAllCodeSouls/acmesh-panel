@@ -373,6 +373,11 @@ func (s *Server) handleBackupList(w http.ResponseWriter, r *http.Request) {
 // createBackup 生成一份配置备份文件（不含登录凭据与 secret.key），并写入记录表。
 // includeCerts=true 时把证书目录一并打包进 tar.gz。
 func (s *Server) createBackup(kind string, includeCerts bool) (BackupRecord, error) {
+	// 自动补跑与手动备份共用单飞锁：跳过并发请求，下一分钟自动补跑会再试。
+	if !s.backupRunMu.TryLock() {
+		return BackupRecord{}, fmt.Errorf("已有备份任务正在运行，请稍后重试")
+	}
+	defer s.backupRunMu.Unlock()
 	st := s.store.Snapshot()
 	st.Username = ""
 	st.Salt = ""
@@ -416,6 +421,11 @@ func (s *Server) createBackup(kind string, includeCerts bool) (BackupRecord, err
 						return err
 					}
 					if info.IsDir() {
+						return nil
+					}
+					// 跳过符号链接：os.Open 会跟随链接，可能把 AcmeHome 外的
+					// 任意文件（如 /etc/shadow 或宿主机密钥）打进证书归档。
+					if info.Mode()&os.ModeSymlink != 0 {
 						return nil
 					}
 					rel, e := filepath.Rel(s.cfg.AcmeHome, p)
@@ -1025,10 +1035,15 @@ func serverOrDefault(ca, server string) string {
 
 func (s *Server) handleTokens(w http.ResponseWriter, r *http.Request) {
 	out := []map[string]any{}
-	for _, t := range s.store.Snapshot().APITokens {
+	lastUsed := s.store.TokenLastUsedAll()
+	for _, t := range s.store.APITokenViews() {
+		lu := t.LastUsed
+		if v, ok := lastUsed[t.ID]; ok && v.After(lu) {
+			lu = v
+		}
 		out = append(out, map[string]any{
 			"id": t.ID, "name": t.Name, "prefix": t.Prefix, "scopes": t.Scopes,
-			"created": t.Created, "last_used": t.LastUsed, "enabled": t.Enabled,
+			"created": t.Created, "last_used": lu, "enabled": t.Enabled,
 		})
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"tokens": out})
@@ -1135,6 +1150,26 @@ func nextRunAt(enabled bool, hour, weekday int, interval string) string {
 	return base.Format("2006-01-02 15:04")
 }
 
+// nextUpdateCheckAt 按 updateLoop 的真实周期推算下次检测时间。
+// 原实现把 6h 映射成 daily，计划任务页展示的时间比实际早/晚最多一天。
+func nextUpdateCheckAt(st UpdateState) string {
+	if !st.AutoCheck || st.Interval == updateIntervalOff {
+		return "已停用"
+	}
+	if st.Interval == updateIntervalStartup {
+		return "下次启动时"
+	}
+	d := updateIntervalDuration(st.Interval)
+	if d <= 0 {
+		return "已停用"
+	}
+	base := st.LastCheck
+	if base.IsZero() || !base.After(time.Now()) {
+		base = time.Now()
+	}
+	return base.Add(d).Format("2006-01-02 15:04")
+}
+
 func (s *Server) handleSchedules(w http.ResponseWriter, r *http.Request) {
 	st := s.store.Snapshot()
 	items := []ScheduleInfo{
@@ -1149,8 +1184,7 @@ func (s *Server) handleSchedules(w http.ResponseWriter, r *http.Request) {
 			Description: "按配置周期查询 GitHub Release",
 			Enabled:     st.Update.AutoCheck && st.Update.Interval != updateIntervalOff,
 			Detail:      "周期 " + st.Update.Interval,
-			NextRun: nextRunAt(st.Update.AutoCheck && st.Update.Interval != updateIntervalOff, 4, 0,
-				map[string]string{"daily": "daily", "weekly": "weekly", "6h": "daily"}[st.Update.Interval]),
+			NextRun:     nextUpdateCheckAt(st.Update),
 		},
 		{
 			Key: "backup", Name: "自动备份", Category: "备份",

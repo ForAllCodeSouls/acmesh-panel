@@ -69,6 +69,14 @@ func openDB(dir string) (*sql.DB, error) {
 		 status TEXT NOT NULL DEFAULT 'pending')`,
 		`CREATE INDEX IF NOT EXISTS idx_notify_failures_next ON notify_failures(next_attempt)`,
 		`CREATE INDEX IF NOT EXISTS idx_notify_failures_ts ON notify_failures(ts)`,
+		// v0.1.83：令牌使用时间独立成表，避免每次只读请求把整份 State 写回 SQLite。
+		`CREATE TABLE IF NOT EXISTS token_usage (token_id TEXT PRIMARY KEY,
+		 last_used TEXT NOT NULL, uses INTEGER NOT NULL DEFAULT 0)`,
+		// v0.1.83：失败任务退避队列持久化。队列只存任务 ID 与时间，凭证仍留在
+		// jobs 表的加密 EnvBlob 中（AAD 绑定任务 ID），不额外复制明文。
+		`CREATE TABLE IF NOT EXISTS retry_queue (job_id TEXT PRIMARY KEY,
+		 attempt INTEGER NOT NULL, next_at TEXT NOT NULL, error TEXT NOT NULL,
+		 created_at TEXT NOT NULL)`,
 	}
 	for _, q := range stmts {
 		if _, err := db.Exec(q); err != nil {
