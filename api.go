@@ -527,7 +527,7 @@ type issueReq struct {
 	KeyLength      string            `json:"keylength"`
 	CA             string            `json:"ca"`
 	Force          bool              `json:"force"`
-	Email          string            `json:"email"`     // 该域名专用的 ACME 通知邮箱；留空用默认
+	Email          string            `json:"email"`     // 该域名专用的 ACME 账户邮箱（--accountemail）；留空用默认
 	DNSSleep       int               `json:"dns_sleep"` // 跳过 acme.sh 公共 DNS 轮询的固定等待秒数；0 表示沿用 acme.sh 默认
 	EABKid         string            `json:"eab_kid"`   // ACME 外部账户绑定（Google / ZeroSSL 注册账户用），不回显、不落 args
 	EABHMACKey     string            `json:"eab_hmac_key"`

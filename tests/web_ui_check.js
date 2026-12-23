@@ -645,4 +645,12 @@ check('静态文案 i18n 键三语一致', (() => {
 check('静态文案已接入 data-i18n 渲染', app.includes("$$('[data-i18n]')")
   && (html.match(/data-i18n=/g) || []).length >= 50);
 
+// v0.1.83：签发弹窗与域名邮箱口径统一为 ACME 账户邮箱，不再承诺 CA 到期提醒。
+check('签发弹窗邮箱文案不再承诺 CA 到期提醒', app.includes('ACME 账户邮箱（可选）')
+  && app.includes('仅作为 --accountemail，不产生面板通知')
+  && !app.includes('CA 的到期提醒会发到这里')
+  && !app.includes('ACME 通知邮箱')
+  && !app.includes('默认邮箱、域名专属邮箱与 Webhook 同步')
+  && readme.includes('签发时填「ACME 账户邮箱」'));
+
 console.log(`web UI checks: ${passed} passed`);

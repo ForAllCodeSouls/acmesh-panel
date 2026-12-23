@@ -328,7 +328,7 @@
   const titles = {
     certs: ['证书', 'acme.sh 证书总览：查看、复制、续期与部署'],
     jobs: ['任务', '签发 / 续期 / 部署的执行记录与实时日志'],
-    notify: ['通知', '默认邮箱、域名专属邮箱与 Webhook 同步'],
+    notify: ['通知', '默认账户邮箱、域名专属邮箱与通知渠道'],
     creds: ['DNS 凭证', 'AES-256-GCM 加密存储，接口只返回掩码'],
     sync: ['证书同步', '本地覆盖 / 远程同步 / 合并后的同步记录'],
     lifecycle: ['证书生命周期', '批量签发、证书链与私钥校验、ACME 账户'],
@@ -633,7 +633,7 @@
 
   function openCertEmailModal(cert) {
     openModal('修改域名邮箱', `
-      <p class="muted small">为 <b>${esc(cert.domain)}</b> 设置专用 ACME 邮箱；留空则恢复使用全局默认邮箱。</p>
+      <p class="muted small">为 <b>${esc(cert.domain)}</b> 设置专用 ACME 账户邮箱（仅作为 --accountemail）；留空则恢复使用全局默认邮箱。</p>
       <div class="field mt12">
         <label for="ce-email">邮箱地址</label>
         <input id="ce-email" type="email" value="${esc(cert.email || '')}"
@@ -916,9 +916,9 @@
         </div>
       </div>
       <div class="field">
-        <label for="iss-email">ACME 通知邮箱（可选）</label>
-        <input id="iss-email" type="email" placeholder="留空使用默认邮箱" spellcheck="false" value="${esc(preset.email || '')}">
-        <p class="hint" id="iss-email-hint">${state.defaultEmail ? '默认：' + esc(state.defaultEmail) + ' · CA 的到期提醒会发到这里' : '未设置默认邮箱：将使用 acme.sh 安装时配置的账户'}</p>
+        <label for="iss-email">ACME 账户邮箱（可选）</label>
+        <input id="iss-email" type="email" placeholder="留空使用默认账户邮箱" spellcheck="false" value="${esc(preset.email || '')}">
+        <p class="hint" id="iss-email-hint">${state.defaultEmail ? '默认：' + esc(state.defaultEmail) + ' · 仅作为 --accountemail，不产生面板通知' : '未设置默认邮箱：将使用 acme.sh 安装时配置的账户；Let\'s Encrypt 已不再发送到期提醒邮件'}</p>
       </div>
       <div class="field">
         <label for="iss-dnssleep">DNS 生效等待（秒）</label>
@@ -2729,7 +2729,7 @@
     zh: {
       'title.certs': '证书', 'sub.certs': 'acme.sh 证书总览：查看、复制、续期与部署',
       'title.jobs': '任务', 'sub.jobs': '签发 / 续期 / 部署的执行记录与实时日志',
-      'title.notify': '通知', 'sub.notify': '默认邮箱、域名专属邮箱与 Webhook 同步',
+      'title.notify': '通知', 'sub.notify': '默认账户邮箱、域名专属邮箱与通知渠道',
       'title.creds': 'DNS 凭证', 'sub.creds': 'AES-256-GCM 加密存储，接口只返回掩码',
       'title.sync': '证书同步', 'sub.sync': '本地覆盖 / 远程同步 / 合并后的同步记录',
       'title.lifecycle': '证书生命周期', 'sub.lifecycle': '批量签发、证书链与私钥校验、ACME 账户',
@@ -2744,7 +2744,7 @@
     en: {
       'title.certs': 'Certificates', 'sub.certs': 'acme.sh overview: inspect, copy, renew and deploy',
       'title.jobs': 'Jobs', 'sub.jobs': 'Execution history and live logs for issue / renew / deploy',
-      'title.notify': 'Notifications', 'sub.notify': 'Default email, per-domain email and webhooks',
+      'title.notify': 'Notifications', 'sub.notify': 'Default ACME account email, per-domain email and notification channels',
       'title.creds': 'DNS Credentials', 'sub.creds': 'AES-256-GCM encrypted; only masks are returned',
       'title.sync': 'Certificate Sync', 'sub.sync': 'Local copy, remote sync and merged history',
       'title.lifecycle': 'Lifecycle', 'sub.lifecycle': 'Batch issue, chain / key verification and ACME accounts',
@@ -2759,7 +2759,7 @@
     ja: {
       'title.certs': '証明書', 'sub.certs': 'acme.sh の概要：確認、コピー、更新、配置',
       'title.jobs': 'ジョブ', 'sub.jobs': '発行・更新・配置の実行履歴とリアルタイムログ',
-      'title.notify': '通知', 'sub.notify': '既定メール、ドメイン別メール、Webhook',
+      'title.notify': '通知', 'sub.notify': '既定 ACME アカウントメール、ドメイン別メール、通知チャネル',
       'title.creds': 'DNS 認証情報', 'sub.creds': 'AES-256-GCM で暗号化、マスクのみ表示',
       'title.sync': '証明書同期', 'sub.sync': 'ローカルコピー、リモート同期、統合履歴',
       'title.lifecycle': 'ライフサイクル', 'sub.lifecycle': '一括発行、チェーンと秘密鍵の検証、ACME アカウント',
