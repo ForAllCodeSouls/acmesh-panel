@@ -863,9 +863,9 @@ gofmt -w *.go && go vet ./...
 | `ACME_PANEL_CA` | `letsencrypt` | `letsencrypt` / `zerossl` / `buypass` / `google` / `letsencrypt_test` |
 | `ACME_PANEL_EMAIL` | 空 | 签发时传给 `--accountemail`；设置后会覆盖 Web 里保存的默认邮箱 |
 | `ACME_PANEL_FORCE_HTTPS` | 未设置 | **可选**，覆盖「仅允许 HTTPS 访问」界面开关。`1` 强制开启（HTTP 直连静默断连，同空端口）、`0` 强制关闭（应急恢复）；未设置时以界面开关为准。设置后界面不可再改该开关。改完必须 `docker compose up -d`，`restart` 不刷新 env |
-| `ACME_PANEL_TRUST_PROXY` | `0` | **可选**，只影响限流按哪个 IP 统计；不影响 HTTP/HTTPS 登录。反代可信时才开，读取 `X-Forwarded-For` |
+| `ACME_PANEL_TRUST_PROXY` | `0` | **可选**，决定审计、登录锁定与 IP 白名单按哪个 IP 统计（读取 `X-Forwarded-For`）；反代完全可信时才开 |
 | `ACME_PANEL_TRUST_PROXY_HOPS` | `1` | 可信代理层数；从 XFF 右侧取第 N 个地址，默认取代理写入的真实客户端 |
-| `ACME_PANEL_TRUST_PROXY_IPS` | 空 | **可选**，可信反代来源 IP/CIDR（逗号分隔）；回环地址默认可信，无需配置。跨机反代必须填写，否则其透传的 `X-Forwarded-Proto: https` 不生效，开启强制 HTTPS 后会连不上 |
+| `ACME_PANEL_TRUST_PROXY_IPS` | 空 | **可选**，可信反代来源 IP/CIDR（逗号分隔）；回环地址默认可信。跨机反代或**同机 Docker 桥接网络反代**必须填写：容器内看到的来源常是网桥网关（如 `172.17.0.1`），不是 `127.0.0.1`，不填则其 `X-Forwarded-Proto: https` 不生效、开启强制 HTTPS 后连不上 |
 | `ACME_PANEL_ALLOW_LOCAL_WEBHOOK` | `0` | 仅供本地端到端测试；设为 `1` 时允许 Webhook 指向本机 / 内网（生产勿开） |
 | `ACME_PANEL_CRON` | `1` | 每日自动续期检测开关（关闭后仍按设定时间检查临期） |
 | `ACME_PANEL_PARALLEL` | `2` | 任务并发数 |

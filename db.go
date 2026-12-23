@@ -258,6 +258,11 @@ func (s *Store) Cleanup(days int) (map[string]int, error) {
 		n, _ := res.RowsAffected()
 		out["notify_failures"] = int(n)
 	}
+	// jobs 裁剪后同步清理已失效的退避项，避免 retry_queue 长期堆积孤儿行。
+	if res, err := tx.Exec(`DELETE FROM retry_queue WHERE job_id NOT IN (SELECT id FROM jobs)`); err == nil {
+		n, _ := res.RowsAffected()
+		out["retry_queue"] = int(n)
+	}
 	if err := tx.Commit(); err != nil {
 		return out, err
 	}

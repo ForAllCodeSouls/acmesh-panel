@@ -1098,16 +1098,24 @@ func (s *Server) handleJobEvents(w http.ResponseWriter, r *http.Request) {
 	hist, ch, cancel := s.jobs.Subscribe(j.ID)
 	defer cancel()
 
-	send := func(line string) {
+	send := func(line string) bool {
+		if line == "__evicted__" {
+			fmt.Fprint(w, "event: done\ndata: evicted\n\n")
+			flusher.Flush()
+			return false
+		}
 		if strings.HasPrefix(line, "__done__:") {
 			fmt.Fprintf(w, "event: done\ndata: %s\n\n", strings.TrimPrefix(line, "__done__:"))
 		} else {
 			fmt.Fprintf(w, "data: %s\n\n", strings.ReplaceAll(line, "\n", " "))
 		}
 		flusher.Flush()
+		return true
 	}
 	for _, line := range hist {
-		send(line)
+		if !send(line) {
+			return
+		}
 	}
 	flusher.Flush()
 
@@ -1118,10 +1126,9 @@ func (s *Server) handleJobEvents(w http.ResponseWriter, r *http.Request) {
 		case <-r.Context().Done():
 			return
 		case line, ok := <-ch:
-			if !ok {
+			if !ok || !send(line) {
 				return
 			}
-			send(line)
 		case <-ping.C:
 			fmt.Fprint(w, ": ping\n\n")
 			flusher.Flush()

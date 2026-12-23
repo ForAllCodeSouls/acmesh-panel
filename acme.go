@@ -725,11 +725,9 @@ func (m *JobManager) Retry(id string) (*Job, error) {
 	}
 	m.mu.Unlock()
 
-	j := m.start(kind, title, domain, preview, env, args, true)
-	m.mu.Lock()
-	j.attempt = old.attempt + 1
-	m.mu.Unlock()
-	m.savePersisted()
+	// attempt 必须在 goroutine 启动前写入：否则新任务若立即失败，
+	// finish() 读取 j.attempt 时仍是旧值，会导致退避不增长、重试次数失真。
+	j := m.startWithAttempt(kind, title, domain, preview, env, args, true, old.attempt+1)
 	m.push(j, "↻ 重试任务（原任务 "+id+"，第 "+strconv.Itoa(j.attempt+1)+" 次执行）")
 	m.push(j, "  提示：若上次失败是证书尚未到续期时间，重试仍会跳过；如需强制续签请到证书页勾选强制续签")
 	return j, nil
@@ -745,6 +743,10 @@ func (m *JobManager) StartAuto(kind, title, domain, preview string, env map[stri
 }
 
 func (m *JobManager) start(kind, title, domain, preview string, env map[string]string, args []string, manual bool) *Job {
+	return m.startWithAttempt(kind, title, domain, preview, env, args, manual, 0)
+}
+
+func (m *JobManager) startWithAttempt(kind, title, domain, preview string, env map[string]string, args []string, manual bool, attempt int) *Job {
 	envCopy := make(map[string]string, len(env))
 	for k, v := range env {
 		envCopy[k] = v
@@ -758,19 +760,32 @@ func (m *JobManager) start(kind, title, domain, preview string, env map[string]s
 		Preview:   preview,
 		Created:   time.Now(),
 		Manual:    manual,
+		attempt:   attempt,
 		retryArgs: append([]string(nil), args...),
 		retryEnv:  envCopy,
 	}
 	m.mu.Lock()
 	m.jobs[j.ID] = j
 	m.order = append(m.order, j.ID)
+	var evicted []chan string
 	if len(m.order) > 200 {
 		old := m.order[0]
 		m.order = m.order[1:]
 		delete(m.jobs, old)
+		// 不直接 close channel：push() 可能在锁外已复制了同一 channel，
+		// close 会让那次发送 panic。改为发送终态通知，SSE 据此安全退出。
+		for ch := range m.subs[old] {
+			evicted = append(evicted, ch)
+		}
 		delete(m.subs, old)
 	}
 	m.mu.Unlock()
+	for _, ch := range evicted {
+		select {
+		case ch <- "__evicted__":
+		default:
+		}
+	}
 
 	go m.run(j, env, args)
 	m.savePersisted()

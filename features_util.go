@@ -65,8 +65,8 @@ func NewRetryScheduler(jobs *JobManager, policy func() RetryPolicy) *RetrySchedu
 		queue: map[string]*retryEntry{}, stop: make(chan struct{}),
 		trigger: make(chan struct{}, 1), jobs: jobs, store: jobs.store, policy: policy,
 	}
-	go rs.loop()
 	rs.load()
+	go rs.loop()
 	// 启动后立即检查一次到期的重试项（重启期间可能已经过期）。
 	select {
 	case rs.trigger <- struct{}{}:
@@ -134,8 +134,10 @@ func (rs *RetryScheduler) load() {
 			continue
 		}
 		e := &retryEntry{JobID: id, Attempt: attempt, NextAt: next, Error: errMsg, CreatedAt: created}
+		rs.mu.Lock()
 		rs.queue[id] = e
 		rs.order = append(rs.order, id)
+		rs.mu.Unlock()
 	}
 	// SQLite 单连接：必须等 Query 的 rows 关闭后再执行 DELETE，否则自锁。
 	_ = rows.Close()

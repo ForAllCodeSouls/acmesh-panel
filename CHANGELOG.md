@@ -2,6 +2,19 @@
 
 本文件遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)。
 
+## [0.1.84] - 2026-12-24
+
+### 稳定性
+- **修复重试任务的 attempt 竞态**：`JobManager.Retry` 原先在任务 goroutine 启动后才写入 `attempt`，新任务若立即失败会以旧次数结束，导致退避不增长、重试上限失效；现于启动前写入，并补并发回归用例。
+- **修复任务超限时的 SSE 挂起**：历史任务超过 200 条被淘汰时，观看该任务的 SSE 订阅者原先永久停在 ping 循环；现发送 `__evicted__` 终态事件安全退出（不 close channel，避免与 push 竞态 panic）。
+- **退避队列启动加载加锁**：`RetryScheduler.load` 改在事件循环启动前执行并加锁写入，消除理论上的数据竞争；`Store.Cleanup` 同步清理已失效的 `retry_queue` 孤儿行。
+
+### 文档
+- 明确同机 Docker 桥接网络反代时容器内来源常为网桥网关（如 `172.17.0.1`）而非回环地址，开启强制 HTTPS 前须将其加入 `ACME_PANEL_TRUST_PROXY_IPS`；补全 `ACME_PANEL_TRUST_PROXY` 对审计、锁定与白名单的影响说明。
+
+### 测试
+- 新增 `iteration_test.go`：覆盖重试次数递增与重复认领拒绝、200 条任务淘汰的 SSE 通知、退避队列重启恢复/孤儿清理/取消落盘三类边界。
+
 ## [0.1.83] - 2026-12-02
 
 ### 安全

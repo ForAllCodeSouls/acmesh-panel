@@ -45,8 +45,10 @@ services:
       ACME_PANEL_TRUST_PROXY: "${ACME_PANEL_TRUST_PROXY:-0}"
       ACME_PANEL_TRUST_PROXY_HOPS: "${ACME_PANEL_TRUST_PROXY_HOPS:-1}"
       # 可信反代来源 IP/CIDR（逗号/分号分隔）：回环默认可信，无需填写；
-      # 跨机反代（nginx 在另一台机器或另一容器）必须填其来源地址，
+      # 跨机反代，或同机 nginx 经 Docker 桥接网络反代（容器内看到的来源常为
+      # 网桥网关 172.17.0.1 而非 127.0.0.1）时，必须填其来源地址/网段，
       # 否则该代理透传的 XFP=https 不生效，开启强制 HTTPS 后会连不上。
+      # 不确定网桥网关时可用 `docker network inspect <网络名>` 查看 Gateway 字段。
       ACME_PANEL_TRUST_PROXY_IPS: "${ACME_PANEL_TRUST_PROXY_IPS:-}"
 
       # ---- 签发与同步 -------------------------------------------------------
