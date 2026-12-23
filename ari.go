@@ -367,41 +367,73 @@ func (s *Server) handleARI(w http.ResponseWriter, r *http.Request) {
 	}
 
 	results := make([]map[string]any, len(tasks))
+	type ariResult struct {
+		idx    int
+		fields map[string]any
+	}
+	out := make(chan ariResult, len(tasks))
 	sem := make(chan struct{}, 4)
-	var wg sync.WaitGroup
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+	done := make([]bool, len(tasks))
+	pending := 0
 	for i, t := range tasks {
 		results[i] = t.item
 		if t.certID == "" {
 			continue
 		}
-		sem <- struct{}{} // 先占槽再起 goroutine，避免瞬间打满 CA
-		wg.Add(1)
-		go func(idx int, ca, certID string, item map[string]any) {
-			defer wg.Done()
-			defer func() { <-sem }()
-			window, cached, e := s.ari.Query(r.Context(), ca, certID)
+		pending++
+		go func(idx int, ca, certID string) {
+			select {
+			case sem <- struct{}{}:
+				defer func() { <-sem }()
+			case <-ctx.Done():
+				return
+			}
+			window, cached, e := s.ari.Query(ctx, ca, certID)
+			fields := map[string]any{}
 			if e != nil {
-				item["error"] = e.Error()
+				fields["error"] = e.Error()
+				out <- ariResult{idx: idx, fields: fields}
 				return
 			}
 			now := time.Now()
-			item["supported"] = true
-			item["cached"] = cached
-			item["start"] = window.Start
-			item["end"] = window.End
+			fields["supported"] = true
+			fields["cached"] = cached
+			fields["start"] = window.Start
+			fields["end"] = window.End
 			if window.ExplanationURL != "" {
-				item["explanation_url"] = window.ExplanationURL
+				fields["explanation_url"] = window.ExplanationURL
 			}
 			switch {
 			case now.Before(window.Start):
-				item["phase"] = "early"
+				fields["phase"] = "early"
 			case now.After(window.End):
-				item["phase"] = "late"
+				fields["phase"] = "late"
 			default:
-				item["phase"] = "window"
+				fields["phase"] = "window"
 			}
-		}(i, t.ca, t.certID, t.item)
+			out <- ariResult{idx: idx, fields: fields}
+		}(i, t.ca, t.certID)
 	}
-	wg.Wait()
+	// 整体 15s 预算：超时先返回已就绪项，其余标记 pending，避免 50 张证书串行拖到 100s+。
+	for pending > 0 {
+		select {
+		case res := <-out:
+			pending--
+			done[res.idx] = true
+			for k, v := range res.fields {
+				results[res.idx][k] = v
+			}
+		case <-ctx.Done():
+			for i, t := range tasks {
+				if t.certID != "" && !done[i] {
+					results[i]["pending"] = true
+					results[i]["error"] = "ARI 查询超时，请稍后刷新"
+				}
+			}
+			pending = 0
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": results, "now": time.Now()})
 }

@@ -45,14 +45,14 @@ func TestAPITokenLifecycle(t *testing.T) {
 	if !strings.HasPrefix(plain, apiTokenPrefix) {
 		t.Fatal("明文令牌缺少前缀")
 	}
-	if !tokenMatches(tok, plain) {
+	if !tokenMatches(tok.Hash, tok.Enabled, plain) {
 		t.Fatal("令牌校验失败")
 	}
-	if tokenMatches(tok, plain+"x") {
+	if tokenMatches(tok.Hash, tok.Enabled, plain+"x") {
 		t.Fatal("错误令牌不应通过")
 	}
 	tok.Enabled = false
-	if tokenMatches(tok, plain) {
+	if tokenMatches(tok.Hash, tok.Enabled, plain) {
 		t.Fatal("停用令牌不应通过")
 	}
 	tok.Enabled = true

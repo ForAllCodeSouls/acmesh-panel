@@ -6,7 +6,7 @@
 # ---------------------------------------------------------------------------
 
 # ---------- 构建阶段 ----------
-FROM --platform=$BUILDPLATFORM golang:1.26.11-alpine AS build
+FROM --platform=$BUILDPLATFORM golang:1.26.12-alpine AS build
 ARG TARGETOS=linux
 ARG TARGETARCH=amd64
 ARG VERSION=dev

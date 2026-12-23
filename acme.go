@@ -3,12 +3,15 @@ package main
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -401,9 +404,10 @@ type Job struct {
 	// 重试所需的原始执行参数。env 含凭证，绝不序列化给前端；args 也不直接暴露。
 	retryArgs   []string
 	retryEnv    map[string]string
-	attempt     int  // 自动重试累计次数（不含首次执行），仅用于退避策略
-	retried     bool // 该任务是否已被认领重试（手动或自动），防止同一任务重复执行
-	noAutoRetry bool // 永久性错误：不排入自动重试队列（由失败日志识别）
+	envBlob     string // 尚未解密的 EnvBlob；仅在 Retry 时惰性解封，避免启动时全量解密
+	attempt     int    // 自动重试累计次数（不含首次执行），仅用于退避策略
+	retried     bool   // 该任务是否已被认领重试（手动或自动），防止同一任务重复执行
+	noAutoRetry bool   // 永久性错误：不排入自动重试队列（由失败日志识别）
 
 	// 重选签发所需的非敏感参数。env 含凭证明文，绝不放进这里。
 	reissue *ReissueInfo
@@ -441,8 +445,21 @@ type JobManager struct {
 
 	// purgeHooks 按任务 ID 注册的一次性"完成后清理"钩子（如删除证书目录）。
 	// 任务结束时在 finish 内直接触发，不再用固定 60s 轮询等待，避免任务超时 15min 时漏清理。
-	purgeHooks map[string]func()
+	purgeHooks   map[string]func()
+	sseCount     int
+	persistSig   map[string]string // 任务 ID -> 落盘内容签名，用于增量 UPSERT
+	persistedIDs map[string]bool   // 已落盘的任务 ID 集合，用于删除淘汰项
 }
+
+const (
+	maxJobSubscribers = 8  // 单任务 SSE 订阅上限
+	maxGlobalSSE      = 64 // 全局并发 SSE 订阅上限
+)
+
+var (
+	errJobNotFound  = errors.New("任务不存在")
+	errSSEOverLimit = errors.New("实时订阅已达上限，请稍后刷新")
+)
 
 // persistedJob 是落盘的任务记录（含日志），重启后可恢复。
 type persistedJob struct {
@@ -495,24 +512,73 @@ func (m *JobManager) loadPersisted() {
 			Status: p.Status, Preview: p.Preview, Error: p.Error,
 			Created: p.Created, Started: p.Started, Ended: p.Ended,
 			Manual: p.Manual, logs: p.Logs, attempt: p.Attempt, retried: p.Retried,
-			retryArgs: p.Args, reissue: p.Reissue,
+			retryArgs: p.Args, envBlob: p.EnvBlob, reissue: p.Reissue,
 		}
-		// 重试凭证以密文落盘，恢复时用同一把密钥与任务 ID 作为 AAD 解封；
-		// 解不开（换过 secret.key）就当作不可重试，不让它阻断历史任务展示。
-		if p.EnvBlob != "" && m.store != nil {
-			if plain, e := m.store.OpenForRetry(p.EnvBlob, p.ID); e == nil {
-				var env map[string]string
-				if json.Unmarshal(plain, &env) == nil {
-					j.retryEnv = env
-				}
-			}
-		}
+		// 重试凭证以密文保留，仅在真正 Retry 时解封；换过 secret.key 的历史任务
+		// 不影响展示，重试时因解密失败自然不可重试。
 		m.jobs[j.ID] = j
 		m.order = append(m.order, j.ID)
+		if m.persistSig == nil {
+			m.persistSig = map[string]string{}
+			m.persistedIDs = map[string]bool{}
+		}
+		m.persistSig[j.ID] = jobDirtySig(j)
+		m.persistedIDs[j.ID] = true
 	}
 	if len(m.order) > 200 {
 		m.order = m.order[len(m.order)-200:]
 	}
+}
+
+// retryEnvOf 在持有 m.mu 时惰性解封重试凭证并缓存到 j.retryEnv。
+func (m *JobManager) retryEnvOf(j *Job) map[string]string {
+	if j == nil {
+		return nil
+	}
+	if j.envBlob != "" && m.store != nil {
+		blob := j.envBlob
+		j.envBlob = ""
+		if plain, e := m.store.OpenForRetry(blob, j.ID); e == nil {
+			var env map[string]string
+			if json.Unmarshal(plain, &env) == nil {
+				j.retryEnv = env
+			}
+		}
+	}
+	return j.retryEnv
+}
+
+// jobDirtySig 为落盘内容生成稳定摘要，未变更的任务跳过序列化、加密与 SQLite 写入。
+func jobDirtySig(j *Job) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s|%s|%s|%s|%s|%s|%s|%d|%d|%d|%t|%t|%d|%v|%s",
+		j.ID, j.Kind, j.Title, j.Domain, j.Status, j.Preview, j.Error,
+		j.Created.UnixNano(), j.Started.UnixNano(), j.Ended.UnixNano(),
+		j.Manual, j.retried, j.attempt, j.retryArgs, j.envBlob)
+	for _, l := range j.logs {
+		b.WriteByte('\n')
+		b.WriteString(l)
+	}
+	if len(j.retryEnv) > 0 {
+		keys := make([]string, 0, len(j.retryEnv))
+		for k := range j.retryEnv {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			b.WriteByte('|')
+			b.WriteString(k)
+			b.WriteByte('=')
+			b.WriteString(j.retryEnv[k])
+		}
+	}
+	if j.reissue != nil {
+		if rb, err := json.Marshal(j.reissue); err == nil {
+			b.Write(rb)
+		}
+	}
+	sum := sha256.Sum256([]byte(b.String()))
+	return hex.EncodeToString(sum[:])
 }
 
 // savePersisted 把任务记录写入 SQLite（事务整体替换，不产生半写文件）。
@@ -527,13 +593,15 @@ func NewJobManager(acme *ACME, store *Store, parallel int) *JobManager {
 		parallel = 1
 	}
 	m := &JobManager{
-		jobs:       map[string]*Job{},
-		subs:       map[string]map[chan string]struct{}{},
-		sem:        make(chan struct{}, parallel),
-		canc:       map[string]context.CancelFunc{},
-		purgeHooks: map[string]func(){},
-		acme:       acme,
-		store:      store,
+		jobs:         map[string]*Job{},
+		subs:         map[string]map[chan string]struct{}{},
+		sem:          make(chan struct{}, parallel),
+		canc:         map[string]context.CancelFunc{},
+		purgeHooks:   map[string]func(){},
+		persistSig:   map[string]string{},
+		persistedIDs: map[string]bool{},
+		acme:         acme,
+		store:        store,
 	}
 	m.loadPersisted()
 	return m
@@ -558,25 +626,29 @@ func (m *JobManager) push(j *Job, line string) {
 	}
 }
 
-func (m *JobManager) Subscribe(jobID string) ([]string, chan string, func()) {
-	ch := make(chan string, 256)
+func (m *JobManager) Subscribe(jobID string) ([]string, chan string, func(), error) {
 	m.mu.Lock()
-	j, ok := m.jobs[jobID]
-	var hist []string
-	if ok {
-		hist = append(hist, j.logs...)
+	defer m.mu.Unlock()
+	if m.sseCount >= maxGlobalSSE || len(m.subs[jobID]) >= maxJobSubscribers {
+		return nil, nil, nil, errSSEOverLimit
 	}
+	j, ok := m.jobs[jobID]
+	if !ok {
+		return nil, nil, nil, errJobNotFound
+	}
+	ch := make(chan string, 256)
 	if m.subs[jobID] == nil {
 		m.subs[jobID] = map[chan string]struct{}{}
 	}
 	m.subs[jobID][ch] = struct{}{}
-	m.mu.Unlock()
+	m.sseCount++
 	cancel := func() {
 		m.mu.Lock()
 		delete(m.subs[jobID], ch)
+		m.sseCount--
 		m.mu.Unlock()
 	}
-	return hist, ch, cancel
+	return append([]string(nil), j.logs...), ch, cancel, nil
 }
 
 func (m *JobManager) Get(id string) *Job {
@@ -614,42 +686,30 @@ func (m *JobManager) ReissueInfo(id string) *ReissueInfo {
 	return &cp
 }
 
-// savePersistedLocked 与 savePersisted 相同，但要求调用方已持有 m.mu。
+// savePersistedLocked 增量落盘：仅 UPSERT 内容签名变化的任务并删除已淘汰项，
+// 避免每次任务状态变更都重写全表与重新加密所有凭证密文。
 func (m *JobManager) savePersistedLocked() {
 	if m.store == nil || m.store.DB() == nil {
 		return
 	}
-	list := make([]persistedJob, 0, len(m.order))
+	if m.persistSig == nil {
+		m.persistSig = map[string]string{}
+		m.persistedIDs = map[string]bool{}
+	}
+	type upsert struct{ id, created, data string }
+	var changes []upsert
+	current := make(map[string]bool, len(m.order))
 	for _, id := range m.order {
 		j, ok := m.jobs[id]
 		if !ok {
 			continue
 		}
-		p := persistedJob{
-			ID: j.ID, Kind: j.Kind, Title: j.Title, Domain: j.Domain,
-			Status: j.Status, Preview: j.Preview, Error: j.Error,
-			Created: j.Created, Started: j.Started, Ended: j.Ended,
-			Manual: j.Manual, Logs: append([]string(nil), j.logs...), Attempt: j.attempt,
-			Retried: j.retried, Args: append([]string(nil), j.retryArgs...), Reissue: j.reissue,
+		current[id] = true
+		sig := jobDirtySig(j)
+		if m.persistSig[id] == sig && m.persistedIDs[id] {
+			continue
 		}
-		if len(j.retryEnv) > 0 && m.store != nil {
-			if plain, e := json.Marshal(j.retryEnv); e == nil {
-				if blob, e := m.store.SealForRetry(plain, j.ID); e == nil {
-					p.EnvBlob = blob
-				}
-			}
-		}
-		list = append(list, p)
-	}
-	tx, err := m.store.DB().Begin()
-	if err != nil {
-		return
-	}
-	defer func() { _ = tx.Rollback() }()
-	if _, err := tx.Exec(`DELETE FROM jobs`); err != nil {
-		return
-	}
-	for _, p := range list {
+		p := m.toPersistedLocked(j)
 		data, err := json.Marshal(p)
 		if err != nil {
 			return
@@ -658,12 +718,67 @@ func (m *JobManager) savePersistedLocked() {
 		if p.Created.IsZero() {
 			created = time.Now().Format(time.RFC3339Nano)
 		}
-		if _, err := tx.Exec(`INSERT INTO jobs(id,created,data) VALUES(?,?,?)`,
-			p.ID, created, string(data)); err != nil {
+		changes = append(changes, upsert{id: p.ID, created: created, data: string(data)})
+	}
+	var removes []string
+	for id := range m.persistedIDs {
+		if !current[id] {
+			removes = append(removes, id)
+		}
+	}
+	if len(changes) == 0 && len(removes) == 0 {
+		return
+	}
+	tx, err := m.store.DB().Begin()
+	if err != nil {
+		return
+	}
+	defer func() { _ = tx.Rollback() }()
+	for _, c := range changes {
+		if _, err := tx.Exec(`INSERT INTO jobs(id,created,data) VALUES(?,?,?) `+
+			`ON CONFLICT(id) DO UPDATE SET created=excluded.created, data=excluded.data`,
+			c.id, c.created, c.data); err != nil {
 			return
 		}
 	}
-	_ = tx.Commit()
+	for _, id := range removes {
+		if _, err := tx.Exec(`DELETE FROM jobs WHERE id=?`, id); err != nil {
+			return
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return
+	}
+	for _, c := range changes {
+		if j, ok := m.jobs[c.id]; ok {
+			m.persistSig[c.id] = jobDirtySig(j)
+		}
+		m.persistedIDs[c.id] = true
+	}
+	for _, id := range removes {
+		delete(m.persistSig, id)
+		delete(m.persistedIDs, id)
+	}
+}
+
+func (m *JobManager) toPersistedLocked(j *Job) persistedJob {
+	p := persistedJob{
+		ID: j.ID, Kind: j.Kind, Title: j.Title, Domain: j.Domain,
+		Status: j.Status, Preview: j.Preview, Error: j.Error,
+		Created: j.Created, Started: j.Started, Ended: j.Ended,
+		Manual: j.Manual, Logs: append([]string(nil), j.logs...), Attempt: j.attempt,
+		Retried: j.retried, Args: append([]string(nil), j.retryArgs...), Reissue: j.reissue,
+	}
+	// 已加密的 EnvBlob 原样复用，只有首次写入或凭证变更时才重新加密。
+	if len(j.retryEnv) > 0 && m.store != nil && j.envBlob == "" {
+		if plain, e := json.Marshal(j.retryEnv); e == nil {
+			if blob, e := m.store.SealForRetry(plain, j.ID); e == nil {
+				j.envBlob = blob
+			}
+		}
+	}
+	p.EnvBlob = j.envBlob
+	return p
 }
 
 func (m *JobManager) List() []*Job {
@@ -719,8 +834,9 @@ func (m *JobManager) Retry(id string) (*Job, error) {
 	old.retried = true
 	kind, title, domain, preview := old.Kind, old.Title, old.Domain, old.Preview
 	args := append([]string(nil), old.retryArgs...)
-	env := make(map[string]string, len(old.retryEnv))
-	for k, v := range old.retryEnv {
+	srcEnv := m.retryEnvOf(old)
+	env := make(map[string]string, len(srcEnv))
+	for k, v := range srcEnv {
 		env[k] = v
 	}
 	m.mu.Unlock()

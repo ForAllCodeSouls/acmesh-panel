@@ -316,7 +316,7 @@ check('前端读取会话状态并二次确认', app.includes('s.force_https_pin
 check('后端有开关接口与审计', goApi.includes('handleHTTPSSettings')
   && goApi.includes('"https_settings"') && goMain.includes('POST /api/https/settings'));
 check('强制 HTTPS 静默断连且放行健康检查', goMain.includes('srv.requireHTTPS(')
-  && goMain.includes('srv.requireIPAllowlist(mux)')
+  && goMain.includes('srv.requireIPAllowlist(')
   && goMain.includes('r.URL.Path == "/api/health"') && goMain.includes('dropConnection(w)')
   && goMain.includes('http.Hijacker') && !goMain.includes('httpsOnlyPage'));
 check('环境变量覆盖与恢复说明已文档化',
@@ -403,7 +403,7 @@ check('会话管理与 IP 白名单接口', goMain.includes('GET /api/sessions')
 check('只读令牌仅放行的 GET 请求', goFeatures.includes('X-API-Token')
   && goFeatures.includes('func (s *Server) requireRead(') && goFeatures.includes('tokenScopeAllowed(')
   && goMain.includes('s.requireRead(s.handleExpiry)'));
-check('IP 白名单在入口最外层生效', goMain.includes('srv.requireIPAllowlist(mux)')
+check('IP 白名单在入口最外层生效', goMain.includes('srv.requireIPAllowlist(')
   && goFeatures.includes('func (s *Server) requireIPAllowlist(')
   && goFeatures.includes('r.URL.Path == "/api/health"'));
 check('健康自检覆盖 acme.sh / 目录 / CA / 时间 / 凭证',
@@ -557,7 +557,7 @@ check('ARI 使用未认证 GET 并按 RFC 9773 拼接证书标识', goAri.includ
   && goAri.includes('AuthorityKeyId') && goAri.includes('RawURLEncoding')
   && goAri.includes('http.MethodGet') && !goAri.includes('POST-as-GET')
   && goMain.includes('GET /api/ari') && app.includes("api('/api/ari')"));
-check('ARI 不改变续期调度且不支持时自动降级', goAri.includes('item["error"] = e.Error()')
+check('ARI 不改变续期调度且不支持时自动降级', goAri.includes('["error"] = e.Error()')
   && html.includes('支持 CA 的 ARI 续期建议') && app.includes('CA 建议')
   && goFeatures.includes('path == "/api/ari"'));
 check('证书导入校验私钥匹配并限制路径与权限', goCertImport.includes('tls.X509KeyPair')
@@ -652,5 +652,29 @@ check('签发弹窗邮箱文案不再承诺 CA 到期提醒', app.includes('ACME
   && !app.includes('ACME 通知邮箱')
   && !app.includes('默认邮箱、域名专属邮箱与 Webhook 同步')
   && readme.includes('签发时填「ACME 账户邮箱」'));
+
+// v0.1.85：全面屏安全区、移动端抽屉与到期看板风险分层
+check('全面屏安全区与移动端底部抽屉', html.includes('viewport-fit=cover')
+  && css.includes('env(safe-area-inset-bottom)') && css.includes('env(safe-area-inset-top)')
+  && css.includes('85dvh') && css.includes('sheetUp'));
+check('到期看板三档风险分层', app.includes('risk.urgent') && app.includes('risk.watch')
+  && app.includes('risk.healthy') && app.includes("$('#expiry-risk')")
+  && html.includes('id="expiry-risk"') && css.includes('.risk-chip.urgent'));
+
+// v0.1.85：到期日历订阅、只读配置漂移看板、默认关闭的 TLS 握手探针、登录 IP 滑窗与增量落盘
+check('ICS 到期日历订阅与只读令牌范围', goMain.includes('GET /api/export/calendar.ics')
+  && html.includes('href="/api/export/calendar.ics"')
+  && goFeatures.includes('path == "/api/export/calendar.ics"')
+  && fs.readFileSync(path.join(root, 'calendar.go'), 'utf8').includes('TRIGGER:-P30D'));
+check('配置漂移看板只读且不回显凭证', goMain.includes('GET /api/drift')
+  && html.includes('id="drift-list"') && app.includes("api('/api/drift')")
+  && fs.readFileSync(path.join(root, 'drift.go'), 'utf8').includes('不回显任何凭证值'));
+check('TLS 握手探针默认关闭并限制私网', goMain.includes('POST /api/tls/probe')
+  && html.includes('id="probe-enabled"') && app.includes("api('/api/tls/probe'")
+  && fs.readFileSync(path.join(root, 'tls_probe.go'), 'utf8').includes('TLS 握手探针未启用')
+  && fs.readFileSync(path.join(root, 'tls_probe.go'), 'utf8').includes('allow_private'));
+check('登录 IP 滑窗、SSE 上限与任务增量落盘', goAuth.includes('ipFailureLimit')
+  && goAcme.includes('maxGlobalSSE') && goAcme.includes('jobDirtySig')
+  && goMain.includes('writeDeadline('));
 
 console.log(`web UI checks: ${passed} passed`);

@@ -9,6 +9,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -277,45 +278,79 @@ func (s *Server) backupLoop(ctx context.Context) {
 			return
 		case <-t.C:
 			cfg := s.store.Snapshot().AutoBackup
-			if !cfg.Enabled {
-				continue
-			}
 			now := time.Now()
-			if cfg.Interval == "weekly" {
-				// 周一之后仍可补跑当周备份；周日属于下一周，等周一再执行。
-				if now.Weekday() < time.Monday {
-					continue
-				}
-				if !cfg.LastRun.IsZero() && sameISOWeek(cfg.LastRun, now) {
-					continue
-				}
-			} else {
-				// 不再限定「整点那一分钟」：重启错过配置小时后首次检查即补跑。
-				if now.Hour() < cfg.Hour {
-					continue
-				}
-				if cfg.LastRun.Format("2006-01-02") == now.Format("2006-01-02") {
-					continue
-				}
+			if !shouldRunAutoBackup(cfg, now) {
+				continue
 			}
 			rec, err := s.createBackup("auto", cfg.IncludeCerts)
 			cfg.LastRun = now
+			var failDetail string
 			if err != nil {
-				cfg.LastResult = "失败: " + err.Error()
-				log.Printf("自动备份失败: %v", err)
+				failDetail = err.Error()
 			} else if rec.Status != "ok" {
 				// 证书归档失败时 createBackup 返回 (rec, nil)，必须按失败呈现。
-				cfg.LastResult = "失败: " + rec.Detail
-				log.Printf("自动备份失败: %s", rec.Detail)
-				s.store.Audit("system", "127.0.0.1", "backup_auto_fail", rec.Detail)
+				failDetail = rec.Detail
+			}
+			if failDetail != "" {
+				cfg.LastResult = "失败: " + failDetail
+				cfg.FailCount++
+				log.Printf("自动备份失败: %s", failDetail)
+				s.store.Audit("system", "127.0.0.1", "backup_auto_fail", failDetail)
+				if s.notify != nil {
+					go s.notify.Send("backup_failed", "⚠️ 自动备份失败",
+						"自动备份在第 "+strconv.Itoa(cfg.FailCount)+" 次尝试后失败："+failDetail)
+				}
 			} else {
 				cfg.LastResult = "成功: " + rec.Name
+				cfg.LastSuccess = now
+				cfg.FailCount = 0
 				s.store.Audit("system", "127.0.0.1", "backup_auto", rec.Name)
 			}
 			_ = s.store.SetAutoBackup(cfg)
 			s.pruneBackups(cfg.Keep)
 		}
 	}
+}
+
+// shouldRunAutoBackup 判断当前分钟是否应触发自动备份。
+// 成功按天/周去重；失败仅推进 LastRun 不推进 LastSuccess，
+// 从而支持当天/当周补跑，但限制间隔与次数避免每分钟重试风暴。
+func shouldRunAutoBackup(cfg AutoBackupConfig, now time.Time) bool {
+	if !cfg.Enabled {
+		return false
+	}
+	sameCycle := func(t time.Time) bool {
+		if cfg.Interval == "weekly" {
+			return sameISOWeek(t, now)
+		}
+		return t.Format("2006-01-02") == now.Format("2006-01-02")
+	}
+	failCount := cfg.FailCount
+	if !cfg.LastRun.IsZero() && !sameCycle(cfg.LastRun) {
+		failCount = 0 // 新周期重置失败计数
+	}
+	if failCount >= 3 {
+		return false
+	}
+	if cfg.Interval == "weekly" {
+		if now.Weekday() < time.Monday {
+			return false
+		}
+		if !cfg.LastSuccess.IsZero() && sameISOWeek(cfg.LastSuccess, now) {
+			return false
+		}
+	} else {
+		if now.Hour() < cfg.Hour {
+			return false
+		}
+		if !cfg.LastSuccess.IsZero() && cfg.LastSuccess.Format("2006-01-02") == now.Format("2006-01-02") {
+			return false
+		}
+	}
+	if !cfg.LastRun.IsZero() && now.Sub(cfg.LastRun) < 10*time.Minute {
+		return false
+	}
+	return true
 }
 
 // pruneBackups 按保留份数清理最旧的备份文件与记录。

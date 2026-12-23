@@ -167,27 +167,91 @@ type attempt struct {
 	last     time.Time
 }
 
+const (
+	ipFailureLimit  = 20               // 同一来源 IP 在窗口内累计失败上限，防止轮换用户名绕过按账号锁定
+	ipFailureWindow = 15 * time.Minute // 滑窗长度与触发后的锁定时长
+)
+
 type Limiter struct {
-	mu sync.Mutex
-	m  map[string]*attempt
+	mu     sync.Mutex
+	m      map[string]*attempt
+	ipHits map[string][]time.Time
+	ipLock map[string]time.Time
 }
 
 func NewLimiter() *Limiter {
-	l := &Limiter{m: map[string]*attempt{}}
+	l := &Limiter{
+		m:      map[string]*attempt{},
+		ipHits: map[string][]time.Time{},
+		ipLock: map[string]time.Time{},
+	}
 	go func() {
 		t := time.NewTicker(10 * time.Minute)
 		for range t.C {
-			cut := time.Now().Add(-2 * time.Hour)
+			now := time.Now()
+			cut := now.Add(-2 * time.Hour)
 			l.mu.Lock()
 			for k, v := range l.m {
 				if v.last.Before(cut) {
 					delete(l.m, k)
 				}
 			}
+			for k, till := range l.ipLock {
+				if !now.Before(till) {
+					delete(l.ipLock, k)
+				}
+			}
+			for k, hits := range l.ipHits {
+				kept := hits[:0]
+				for _, ts := range hits {
+					if now.Sub(ts) <= ipFailureWindow {
+						kept = append(kept, ts)
+					}
+				}
+				if len(kept) == 0 {
+					delete(l.ipHits, k)
+				} else {
+					l.ipHits[k] = kept
+				}
+			}
 			l.mu.Unlock()
 		}
 	}()
 	return l
+}
+
+// lockedIP 返回来源 IP 的滑窗锁定剩余时间（0 表示未锁定）。
+func (l *Limiter) lockedIP(ip string) time.Duration {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if till, ok := l.ipLock[ip]; ok {
+		if d := time.Until(till); d > 0 {
+			return d
+		}
+		delete(l.ipLock, ip)
+	}
+	return 0
+}
+
+// failIP 记录一次来源 IP 的登录失败；达到滑窗上限时锁定整个 IP。
+func (l *Limiter) failIP(ip string) time.Duration {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := time.Now()
+	hits := l.ipHits[ip][:0]
+	for _, ts := range l.ipHits[ip] {
+		if now.Sub(ts) <= ipFailureWindow {
+			hits = append(hits, ts)
+		}
+	}
+	hits = append(hits, now)
+	if len(hits) >= ipFailureLimit {
+		delete(l.ipHits, ip)
+		l.ipLock[ip] = now.Add(ipFailureWindow)
+		return ipFailureWindow
+	}
+	l.ipHits[ip] = hits
+	return 0
 }
 
 // Locked 返回剩余锁定时间（0 表示未锁定）。

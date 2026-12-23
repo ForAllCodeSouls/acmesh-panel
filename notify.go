@@ -43,6 +43,7 @@ var notifyEvents = []NotifyEvent{
 	{"sync_failed", "证书同步失败"},
 	{"security_alert", "安全告警（私钥查看 / 改密 / 登录锁定）"},
 	{"update_available", "面板新版本（自动检测发现）"},
+	{"backup_failed", "自动备份失败（含补跑耗尽）"},
 }
 
 var notifyEventCodes = func() map[string]bool {
@@ -218,7 +219,7 @@ func (e *NotifyEngine) SendTest(n Notifier) error {
 
 func levelForEvent(event string) string {
 	switch event {
-	case "issue_failed", "renew_failed", "action_failed", "security_alert":
+	case "issue_failed", "renew_failed", "action_failed", "security_alert", "backup_failed":
 		return "error"
 	case "cert_expiring", "cert_revoked", "cert_removed", "update_available":
 		return "warn"

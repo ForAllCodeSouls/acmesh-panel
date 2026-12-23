@@ -90,8 +90,8 @@ func TestRetryPersistsEnvEncrypted(t *testing.T) {
 	if restored == nil || restored.Status != "failed" {
 		t.Fatalf("历史失败任务未恢复: %+v", restored)
 	}
-	if len(restored.retryArgs) == 0 || restored.retryEnv["DuckDNS_Token"] != "super-secret" {
-		t.Fatalf("重试参数未恢复: args=%v env=%v", restored.retryArgs, restored.retryEnv)
+	if len(restored.retryArgs) == 0 || m2.retryEnvOf(restored)["DuckDNS_Token"] != "super-secret" {
+		t.Fatalf("重试参数未恢复: args=%v env=%v", restored.retryArgs, m2.retryEnvOf(restored))
 	}
 }
 
@@ -207,7 +207,7 @@ func TestReissueParamsPersistWithoutSecrets(t *testing.T) {
 		t.Fatalf("域名未恢复: %v", info.Domains)
 	}
 	restored := m2.Get(j.ID)
-	if restored == nil || restored.retryEnv["Ali_Secret"] != "SUPERSECRET-VALUE" {
+	if restored == nil || m2.retryEnvOf(restored)["Ali_Secret"] != "SUPERSECRET-VALUE" {
 		t.Fatal("原任务的凭证未恢复，影响原样重试")
 	}
 }
@@ -312,7 +312,10 @@ func TestAcmeMissingJobFinishes(t *testing.T) {
 	m.onDone = func(j *Job) { done <- j.ID }
 
 	j := m.Start("issue", "签发 example.com", "example.com", "", nil, []string{"--issue"})
-	_, events, cancel := m.Subscribe(j.ID)
+	_, events, cancel, err := m.Subscribe(j.ID)
+	if err != nil {
+		t.Fatalf("订阅失败: %v", err)
+	}
 	defer cancel()
 	drainJobs(m)
 

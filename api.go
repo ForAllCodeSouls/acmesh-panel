@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -172,6 +173,12 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	ip := clientIP(r, s.cfg.TrustProxy)
 	key := ip + "|" + strings.ToLower(req.Username)
 
+	// 先查来源 IP 滑窗锁定：防止同一 IP 轮换用户名绕过按账号锁定。
+	if d := s.limit.lockedIP(ip); d > 0 {
+		w.Header().Set("Retry-After", fmt.Sprintf("%d", int(d.Seconds())))
+		writeErr(w, http.StatusTooManyRequests, fmt.Sprintf("来源失败次数过多，请在 %d 秒后重试", int(d.Seconds())))
+		return
+	}
 	if d := s.limit.Locked(key); d > 0 {
 		w.Header().Set("Retry-After", fmt.Sprintf("%d", int(d.Seconds())))
 		writeErr(w, http.StatusTooManyRequests, fmt.Sprintf("失败次数过多，请在 %d 秒后重试", int(d.Seconds())))
@@ -182,7 +189,15 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	okPass := s.store.CheckPassword(req.Password)
 	if !okUser || !okPass {
 		d := s.limit.Fail(key)
-		s.store.Audit(req.Username, ip, "login_failed", "密码或用户名错误")
+		dIP := s.limit.failIP(ip)
+		if dIP > d {
+			d = dIP
+		}
+		reason := "密码或用户名错误"
+		if dIP > 0 && s.limit.Locked(key) == 0 {
+			reason = "来源 IP 失败次数达到滑窗上限"
+		}
+		s.store.Audit(req.Username, ip, "login_failed", reason)
 		if d > 0 {
 			// 安全告警异步发送：多个渠道的最坏耗时不再计入登录响应。
 			// 审计日志已同步落库；通知失败由 NotifyEngine 的失败队列兜底。
@@ -1080,11 +1095,17 @@ func (s *Server) handleRetryJob(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleJobEvents(w http.ResponseWriter, r *http.Request) {
-	j := s.jobs.Get(r.PathValue("id"))
-	if j == nil {
-		writeErr(w, http.StatusNotFound, "任务不存在")
+	hist, ch, cancel, err := s.jobs.Subscribe(r.PathValue("id"))
+	if err != nil {
+		if errors.Is(err, errJobNotFound) {
+			writeErr(w, http.StatusNotFound, "任务不存在")
+		} else {
+			w.Header().Set("Retry-After", "10")
+			writeErr(w, http.StatusTooManyRequests, err.Error())
+		}
 		return
 	}
+	defer cancel()
 	flusher, ok := w.(http.Flusher)
 	if !ok {
 		writeErr(w, http.StatusInternalServerError, "不支持流式输出")
@@ -1094,9 +1115,6 @@ func (s *Server) handleJobEvents(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Accel-Buffering", "no")
 	w.WriteHeader(http.StatusOK)
-
-	hist, ch, cancel := s.jobs.Subscribe(j.ID)
-	defer cancel()
 
 	send := func(line string) bool {
 		if line == "__evicted__" {

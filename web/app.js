@@ -2124,6 +2124,7 @@
         `<button class="chip" data-preset="${i}" title="${esc(p.mode)}" type="button">＋ ${esc(p.name)}</button>`).join('');
       renderSyncRules();
       await loadSyncEvents();
+      loadDrift();
       renderRemoteHosts();
     } catch (e) { toast(e.message, 'err'); }
   }
@@ -2308,6 +2309,22 @@
   }
 
   $('#sync-events-refresh').addEventListener('click', () => loadSyncEvents(true));
+
+  // ---------------- 配置漂移看板（只读） ----------------
+  const driftPill = (s) => s === 'drift' ? 'bad' : (s === 'missing' ? 'warn' : (s === 'ok' ? 'ok' : ''));
+  async function loadDrift() {
+    try {
+      const r = await api('/api/drift');
+      const items = r.items || [];
+      const bad = items.filter((x) => x.status === 'drift' || x.status === 'missing').length;
+      $('#drift-check').textContent = bad ? `发现 ${bad} 项漂移` : `已检测 ${items.length} 项，无漂移`;
+      $('#drift-list').innerHTML = items.length ? items.map((x) => `<div class="row">
+        <span class="chip ${driftPill(x.status)}">${esc(x.status)}</span>
+        <span class="grow"><strong>${esc(x.name)}</strong><div class="tiny muted">${esc(x.detail)}</div></span>
+      </div>`).join('') : '<p class="tiny muted">暂无可检测的配置项。</p>';
+    } catch (e) { $('#drift-check').textContent = '检测失败'; toast(e.message, 'err'); }
+  }
+  $('#drift-refresh').addEventListener('click', loadDrift);
   $('#sync-q').addEventListener('input', scheduleSyncSearch);
   ['#sync-result', '#sync-scope', '#sync-from', '#sync-to'].forEach((sel) => {
     $(sel)?.addEventListener('change', () => loadSyncEvents(true));
@@ -2938,6 +2955,9 @@
     },
   };
   Object.keys(I18N_MORE).forEach((l) => Object.assign(I18N[l], I18N_MORE[l]));
+  Object.assign(I18N.zh, { 'risk.urgent': '需立即处理', 'risk.watch': '观察中', 'risk.healthy': '健康', 'risk.legend': '风险分层' });
+  Object.assign(I18N.en, { 'risk.urgent': 'Action needed', 'risk.watch': 'Watch', 'risk.healthy': 'Healthy', 'risk.legend': 'Risk tiers' });
+  Object.assign(I18N.ja, { 'risk.urgent': '要対応', 'risk.watch': '監視', 'risk.healthy': '正常', 'risk.legend': 'リスク区分' });
 
   function applyI18n() {
     if (state.locale === 'ja') document.documentElement.lang = 'ja';
@@ -3122,9 +3142,53 @@
 
   $('#accounts-refresh').addEventListener('click', async () => { await loadAccounts(); toast('已重新扫描'); });
 
+  // ---------- 部署后 TLS 握手探针（默认关闭） ----------
+  async function loadProbeSettings() {
+    try {
+      const cfg = await api('/api/tls/probe/settings');
+      $('#probe-enabled').checked = !!cfg.enabled;
+      $('#probe-private').checked = !!cfg.allow_private;
+      $('#probe-timeout').value = cfg.timeout || 5;
+      const sel = $('#probe-cert');
+      const certs = state.certs && state.certs.length ? state.certs : (await api('/api/certs')).certs || [];
+      const prev = sel.value;
+      sel.innerHTML = certs.map((c) => `<option value="${esc(c.name)}">${esc(c.domain || c.name)}</option>`).join('');
+      if (prev && certs.some((c) => c.name === prev)) sel.value = prev;
+    } catch (e) { /* 探针设置不可用不影响运维页 */ }
+  }
+  $('#probe-save').addEventListener('click', async () => {
+    if ($('#probe-enabled').checked && !confirm('启用后管理员可对外发起 TLS 握手探测（仅 ClientHello，不发送 HTTP 请求），确认启用？')) return;
+    try {
+      await api('/api/tls/probe/settings', { method: 'POST', body: {
+        enabled: $('#probe-enabled').checked,
+        allow_private: $('#probe-private').checked,
+        timeout: Number($('#probe-timeout').value) || 5,
+      } });
+      toast('探针设置已保存', 'ok');
+    } catch (e) { toast(e.message, 'err'); }
+  });
+  $('#probe-run').addEventListener('click', async () => {
+    const name = $('#probe-cert').value;
+    if (!name) { toast('请先选择证书', 'err'); return; }
+    const btn = busyButton($('#probe-run'), '握手中…');
+    try {
+      const r = await api('/api/tls/probe', { method: 'POST', body: {
+        name,
+        target: $('#probe-target').value.trim(),
+        sni: $('#probe-sni').value.trim(),
+      } });
+      $('#probe-result').innerHTML = `<div class="row">
+        <span class="chip ${r.match ? 'ok' : 'bad'}">${r.match ? '指纹一致' : '指纹不一致'}</span>
+        <span class="grow"><strong>${esc(r.target)} · SNI ${esc(r.sni)}</strong>
+          <div class="tiny muted">本地 SHA-256：${esc(r.local_fp || '')}<br>线上 SHA-256：${esc(r.live_fp || '')}</div>
+          <div class="tiny muted">线上颁发者：${esc(r.live_issuer || '-')} · 到期：${esc(r.live_not_after || '-')}${r.hint ? '<br>' + esc(r.hint) : ''}</div>
+        </span></div>`;
+    } catch (e) { toast(e.message, 'err'); } finally { btn(); }
+  });
+
   // ---------- 运维中心 ----------
   async function loadOps() {
-    await Promise.all([loadHealthHistory(), loadExpiry(), loadBackups(), loadSchedules()]);
+    await Promise.all([loadHealthHistory(), loadExpiry(), loadBackups(), loadSchedules(), loadProbeSettings()]);
   }
 
   async function loadHealthHistory() {
@@ -3174,15 +3238,47 @@
         if (a.phase === 'window') return ' · CA 建议窗口已开启';
         return ' · CA 建议窗口已过';
       };
+      // v0.1.85：综合剩余天数、私钥完整性与 ARI 建议窗口输出三档风险分层与 0-100 风险分。
+      const tierCount = { urgent: 0, watch: 0, healthy: 0 };
+      const riskOf = (cert) => {
+        const a = ariMap[cert.name] || {};
+        const d = Number(cert.days_left);
+        if (d < 0) return { level: 'urgent', score: 100, why: '证书已过期' };
+        let score = d <= 7 ? 90 + (7 - d) : (d <= 30 ? 50 + (30 - d) : Math.max(0, 30 - Math.floor(d / 2)));
+        let level = d <= 7 ? 'urgent' : (d <= 30 ? 'watch' : 'healthy');
+        let why = d <= 30 ? d + ' 天内到期' : '';
+        if (!cert.has_key) { score += 20; level = 'urgent'; why = why ? why + ' · 缺少私钥' : '缺少私钥，无法部署或续期'; }
+        if (a.phase === 'window' || a.phase === 'late') {
+          score += 30; level = 'urgent'; why = why ? why + ' · CA 建议续期窗口已开启' : 'CA 建议续期窗口已开启';
+        } else if (a.phase === 'early' && a.start) {
+          const days = Math.ceil((new Date(a.start).getTime() - Date.now()) / 86400000);
+          if (days >= 0 && days <= 14) {
+            score += 10;
+            if (level === 'healthy') { level = 'watch'; why = 'CA 建议 ' + days + ' 天后开始续期'; }
+          }
+        }
+        return { level, score: Math.min(100, score), why };
+      };
       const groups = r.groups || {};
       const rows = [];
       ['expired', 'critical', 'warning', 'valid'].forEach((k) => {
-        (groups[k] || []).forEach((cert) => rows.push(`<div class="row">
+        const sorted = (groups[k] || []).map((cert) => ({ cert, risk: riskOf(cert) }))
+          .sort((a, b) => b.risk.score - a.risk.score);
+        sorted.forEach(({ cert, risk }) => {
+          tierCount[risk.level]++;
+          const why = risk.why ? ` · ${esc(risk.why)}` : '';
+          rows.push(`<div class="row">
           <label class="check" title="勾选以批量续期"><input type="checkbox" data-expiry-pick="${esc(cert.name)}" aria-label="选择 ${esc(cert.domain)} 进行批量续期"></label>
+          <span class="risk-chip ${risk.level}" title="风险分 ${risk.score}/100">${tr('risk.' + risk.level)} ${risk.score}</span>
           <span class="chip ${k === 'expired' ? 'bad' : (k === 'valid' ? 'ok' : 'warn')}">${cert.days_left < 0 ? '已过期' : cert.days_left + ' 天'}</span>
-          <span class="grow"><strong><a href="#" data-expiry-cert="${esc(cert.name)}">${esc(cert.domain)}</a></strong><div class="tiny muted">${esc(cert.issuer || '-')} · ${esc(cert.key_type || '')}${ariHint(cert)}</div></span>
-        </div>`));
+          <span class="grow"><strong><a href="#" data-expiry-cert="${esc(cert.name)}">${esc(cert.domain)}</a></strong><div class="tiny muted">${esc(cert.issuer || '-')} · ${esc(cert.key_type || '')}${ariHint(cert)}${why}</div></span>
+        </div>`);
+        });
       });
+      const legend = $('#expiry-risk');
+      if (legend) legend.innerHTML = `<span>${tr('risk.legend')}：</span>` +
+        ['urgent', 'watch', 'healthy'].map((k) =>
+          `<span class="risk-chip ${k}">${tr('risk.' + k)} ${tierCount[k]}</span>`).join('');
       $('#expiry-list').innerHTML = rows.length ? rows.join('') : '<p class="tiny muted">尚未识别到证书。</p>';
       syncExpirySelection();
     } catch (e) { toast(e.message, 'err'); }

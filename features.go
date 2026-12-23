@@ -48,6 +48,8 @@ type AutoBackupConfig struct {
 	Keep         int       `json:"keep"`          // 保留份数，1-50
 	IncludeCerts bool      `json:"include_certs"` // 是否把证书目录一并打包
 	LastRun      time.Time `json:"last_run"`
+	LastSuccess  time.Time `json:"last_success"` // 上次成功时间；失败不推进，驱动当天补跑
+	FailCount    int       `json:"fail_count"`   // 本周期连续失败次数，成功清零，达到 3 次停止补跑
 	LastResult   string    `json:"last_result"`
 }
 
@@ -145,7 +147,11 @@ func (s *Store) SetAllowLocalBypass(v bool) error {
 }
 
 func (s *Store) SetAPITokens(tokens []APIToken) error {
-	return s.mutateState(func(st *State) { st.APITokens = append([]APIToken(nil), tokens...) })
+	if err := s.mutateState(func(st *State) { st.APITokens = append([]APIToken(nil), tokens...) }); err != nil {
+		return err
+	}
+	s.pruneTokenUsage(tokens)
+	return nil
 }
 
 func (s *Store) SetAutoBackup(cfg AutoBackupConfig) error {
@@ -154,6 +160,10 @@ func (s *Store) SetAutoBackup(cfg AutoBackupConfig) error {
 
 func (s *Store) SetRetryPolicy(p RetryPolicy) error {
 	return s.mutateState(func(st *State) { st.RetryPolicy = p })
+}
+
+func (s *Store) SetTLSProbe(cfg TLSProbeConfig) error {
+	return s.mutateState(func(st *State) { st.TLSProbe = normalizeTLSProbe(cfg) })
 }
 
 func (s *Store) SetLocale(v string) error {
@@ -178,6 +188,30 @@ func (s *Store) APITokenViews() []APIToken {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return append([]APIToken(nil), s.state.APITokens...)
+}
+
+// TokenAuthView 仅含只读令牌鉴权所需字段，供请求热路径使用，
+// 避免把 Name/Created/LastUsed 等展示字段及完整切片带入每次请求。
+type TokenAuthView struct {
+	ID      string
+	Hash    string
+	Scopes  []string
+	Enabled bool
+}
+
+func (s *Store) TokenAuthViews() []TokenAuthView {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make([]TokenAuthView, 0, len(s.state.APITokens))
+	for _, t := range s.state.APITokens {
+		out = append(out, TokenAuthView{
+			ID:      t.ID,
+			Hash:    t.Hash,
+			Scopes:  append([]string(nil), t.Scopes...),
+			Enabled: t.Enabled,
+		})
+	}
+	return out
 }
 
 func (s *Store) RecentSyncFailures() int {
@@ -215,6 +249,39 @@ func (s *Store) MarkTokenUsed(id string) {
 	_, _ = s.db.Exec(`INSERT INTO token_usage(token_id,last_used,uses) VALUES(?,?,1) `+
 		`ON CONFLICT(token_id) DO UPDATE SET last_used=excluded.last_used, uses=token_usage.uses+1`,
 		id, now.Format(time.RFC3339Nano))
+}
+
+// pruneTokenUsage 清理已删除令牌的用量行与节流缓存，避免表随令牌轮换增长。
+func (s *Store) pruneTokenUsage(tokens []APIToken) {
+	if s.db == nil {
+		return
+	}
+	keep := make(map[string]bool, len(tokens))
+	for _, t := range tokens {
+		keep[t.ID] = true
+	}
+	s.tokenUseMu.Lock()
+	for id := range s.tokenUseCache {
+		if !keep[id] {
+			delete(s.tokenUseCache, id)
+		}
+	}
+	s.tokenUseMu.Unlock()
+	rows, err := s.db.Query(`SELECT token_id FROM token_usage`)
+	if err != nil {
+		return
+	}
+	var stale []string
+	for rows.Next() {
+		var id string
+		if rows.Scan(&id) == nil && !keep[id] {
+			stale = append(stale, id)
+		}
+	}
+	rows.Close() // SQLite 单连接：先关闭 rows 再执行 DELETE
+	for _, id := range stale {
+		_, _ = s.db.Exec(`DELETE FROM token_usage WHERE token_id=?`, id)
+	}
 }
 
 // TokenLastUsedAll 一次性读取所有令牌的最近使用时间，供令牌列表合并展示。
@@ -512,12 +579,12 @@ func tokenHash(raw string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func tokenMatches(t APIToken, raw string) bool {
-	if !t.Enabled {
+func tokenMatches(hash string, enabled bool, raw string) bool {
+	if !enabled || hash == "" {
 		return false
 	}
 	h := tokenHash(raw)
-	return subtle.ConstantTimeCompare([]byte(h), []byte(t.Hash)) == 1
+	return subtle.ConstantTimeCompare([]byte(h), []byte(hash)) == 1
 }
 
 // tokenScopeAllowed 检查路径是否落在 token 允许的只读端点内。
@@ -540,7 +607,11 @@ func tokenScopeAllowed(scopes []string, path string) bool {
 		}
 		if sc == "overview" && (path == "/api/overview" || path == "/api/storage" ||
 			path == "/api/health/report" || path == "/api/expiry" || path == "/api/ari" ||
-			path == "/api/metrics") {
+			path == "/api/metrics" || path == "/api/export/calendar.ics" ||
+			path == "/api/drift" || path == "/api/tls/probe/settings") {
+			return true
+		}
+		if sc == "sync" && path == "/api/drift" {
 			return true
 		}
 	}
@@ -656,8 +727,8 @@ func (s *Server) requireRead(h http.HandlerFunc) http.HandlerFunc {
 				}
 			}
 			if raw != "" {
-				for _, t := range s.store.APITokenViews() {
-					if tokenMatches(t, raw) && tokenScopeAllowed(t.Scopes, r.URL.Path) {
+				for _, t := range s.store.TokenAuthViews() {
+					if tokenMatches(t.Hash, t.Enabled, raw) && tokenScopeAllowed(t.Scopes, r.URL.Path) {
 						s.store.MarkTokenUsed(t.ID)
 						h(w, r)
 						return

@@ -106,6 +106,9 @@ English / 日本語 版为精简指南，覆盖部署与日常使用所需的全
 | **通知扩展** | 新增 Telegram 机器人与企业微信群机器人（原支持钉钉/飞书等） |
 | **界面语言** | 简中 / English / 日本語 一键切换：导航、标题、统计与主要静态按钮/标签已翻译；域名、日志、动态提示等业务内容保持原文 |
 | **CSV 导出** | 审计 / 任务 / 同步 / 配置变更四类数据可导出 |
+| **到期日历订阅** | 输出 RFC 5545 `.ics`，提前 30 天与 7 天提醒，可直接订阅到手机日历，不依赖邮件 |
+| **配置漂移看板** | 只读比对同步目标哈希、面板邮箱与 acme.sh 账户配置、EAB 所属 CA；不解密、不回显凭证 |
+| **TLS 握手探针** | 默认关闭；启用后带 SNI 实测线上证书指纹是否与本地一致，快速发现 nginx 未 reload / CDN 未生效 |
 
 ## 2. 环境要求
 
@@ -820,6 +823,12 @@ curl -H 'X-API-Token: acmp_你的令牌' https://acme.example.com/api/expiry
 
 选择 ZeroSSL 时，CA 下拉框下方会直接显示「EAB 可留空，acme.sh 会用 ACME 邮箱自动获取」，签发弹窗和批量向导里都能看到。留空时仍按旧版行为：acme.sh 用邮箱向 ZeroSSL 自动获取 EAB 并注册账户；只有要把证书归到自己的 ZeroSSL 账户下管理时才需要填开发者页面生成的 KID / HMAC。Google Trust Services 则必须填 EAB。
 
+### 5.21 到期日历、配置漂移与 TLS 握手探针（v0.1.85）
+
+- **ICS 到期日历**：「运维中心 → 到期看板 → 订阅到期日历」给出 `/api/export/calendar.ics` 链接；复制到手机日历订阅后，每张证书在到期日生成全天事件，并提前 30 天与 7 天提醒。可用只读 Token（`overview` scope）以 `Authorization: Bearer` 订阅。
+- **配置漂移看板**：「证书同步 → 同步记录」底部只读检测同步目录中已匹配文件的 SHA-256 是否与本地证书一致、面板默认邮箱是否与 acme.sh `account.conf` 一致、已保存 EAB 凭证所属 CA 是否被使用；不解密、不回显凭证值。发现漂移时执行「立即同步」可修复文件漂移。
+- **部署后 TLS 握手探针**：「运维中心 → 一键健康自检」底部，**默认关闭**。启用后选择证书与目标 `host:port`（留空为证书主域 `:443`），点击「握手比对」带 SNI 完成 TLS 握手，仅读取线上证书 SHA-256 指纹与本地比对，不发送 HTTP 请求。可快速定位「磁盘已更新但 nginx 未 reload / CDN 未生效」。连接 pin 已校验的解析 IP 防 DNS rebinding；回环目标（同机反代）始终允许，其它私网目标需勾选「允许私网目标」。
+
 ---
 
 ## 6. 源码构建
@@ -832,7 +841,7 @@ make image-multi    # amd64 + arm64（buildx，需 --push 或单独 --load）
 
 Dockerfile 只需 `go.mod` + `go.sum` + `*.go` + `web/`。Go 依赖为 `modernc.org/sqlite`、`golang.org/x/crypto` 与 `github.com/pkg/sftp`（纯 Go、无 CGO），构建阶段需要联网下载模块；**`go.sum` 必须完整提交**，否则 CI 会报 `missing go.sum entry`（见 [常见问题](#10-常见问题)）。本地改依赖后请先执行 `go mod tidy` 再提交。
 
-acme.sh 从 GitHub 拉取 tag `v3.1.1`，失败自动回退 `master`；内网构建可改成 `ADD acme.sh.tar.gz`。
+acme.sh 从 GitHub 拉取 tag `v3.1.7`，失败自动回退 `master`；内网构建可改成 `ADD acme.sh.tar.gz`。
 
 ### 6.1 开发与测试
 

@@ -311,6 +311,18 @@ X-ACMESH-Panel-Signature: sha256=<hex>
 | POST | `/api/locale` | 会话 | 切换界面语言 `zh` / `en` / `ja` |
 | GET | `/api/audit` | 读 | 审计日志 |
 
+## 9.1 v0.1.85 新增端点
+
+| 方法 | 路径 | 认证 | 说明 |
+|---|---|---|---|
+| GET | `/api/export/calendar.ics` | 读（`overview` scope） | 输出 RFC 5545 日历订阅：每张证书一个到期全天事件，含提前 30 天与 7 天提醒 |
+| GET | `/api/drift` | 读（`overview` 或 `sync` scope） | 只读配置漂移检测：同步目标文件 SHA-256、面板默认邮箱与 acme.sh `account.conf`、EAB 凭证所属 CA；不解密、不回显凭证 |
+| GET | `/api/tls/probe/settings` | 读（`overview` scope） | 读取 TLS 探针配置（`enabled` 默认 `false`、`timeout` 1–10 秒、`allow_private` 默认 `false`） |
+| POST | `/api/tls/probe/settings` | 会话 | 保存 TLS 探针配置；开启需管理员二次确认，记录配置 Diff |
+| POST | `/api/tls/probe` | 会话 | 执行单次握手探测：`{"name":"证书目录名","target":"host:port","sni":"域名"}`。`target`/`sni` 可空（默认证书主域 + `:443`）。返回本地与线上 SHA-256、是否一致及诊断提示；仅 TLS 握手，不发送 HTTP 请求，连接 pin 已校验 IP；私网目标需 `allow_private=true`（回环始终允许） |
+
+登录限流：除原按 `IP|账号` 的指数退避外，新增按来源 IP 的 15 分钟 20 次失败滑窗上限（触发后锁定 15 分钟），超限返回 429 与 `Retry-After`。单任务 SSE 最多 8 个订阅、全局最多 64 个，超限时返回 429。自动备份失败新增 `backup_failed` 通知事件，分离 `last_success` 与 `last_run`，单周期最多补跑 3 次、间隔至少 10 分钟。
+
 ## 10. 示例：使用只读 Token 做监控
 
 ```bash

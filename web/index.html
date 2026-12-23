@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex, nofollow">
 <title>acmesh panel · 证书管理</title>
 <link rel="icon" type="image/png" href="/assets/logo.png">
@@ -296,6 +296,19 @@
           <button class="btn small ghost" id="sync-next" type="button">下一页 →</button>
         </div>
       </div>
+      <div class="card mt12">
+        <div class="panel-head">
+          <div>
+            <h3>配置漂移看板（只读）</h3>
+            <p class="tiny muted mt4">比对同步目标文件哈希、面板默认邮箱与 acme.sh 账户配置、EAB 凭证所属 CA；不解密、不回显凭证值</p>
+          </div>
+          <div class="head-actions">
+            <span class="tiny muted" id="drift-check">—</span>
+            <button class="btn ghost small" id="drift-refresh" type="button">重新检测</button>
+          </div>
+        </div>
+        <div id="drift-list" class="list scroll-area"></div>
+      </div>
       </div><!-- /同步记录 -->
     </section>
 
@@ -381,18 +394,41 @@
           <h4 class="tiny muted">历史自检</h4>
           <div id="health-history" class="list scroll-area"></div>
         </div>
+        <div class="card mt12">
+          <div class="panel-head">
+            <div>
+              <h3>部署后 TLS 握手探针（默认关闭）</h3>
+              <p class="tiny muted mt4">带 SNI 实测线上证书 SHA-256 指纹是否与本地一致，用于发现 nginx 未 reload 或 CDN 未生效；仅做 TLS 握手，不发送 HTTP 请求</p>
+            </div>
+          </div>
+          <div class="row-actions">
+            <label class="check"><input id="probe-enabled" type="checkbox"><span>启用探针</span></label>
+            <label class="check"><input id="probe-private" type="checkbox"><span>允许私网目标（回环始终允许）</span></label>
+            <label class="field"><span>超时（秒）</span><input id="probe-timeout" type="number" min="1" max="10" value="5"></label>
+            <button class="btn ghost small" id="probe-save" type="button">保存设置</button>
+          </div>
+          <div class="row-actions mt8">
+            <label class="field"><span>证书</span><select id="probe-cert"></select></label>
+            <label class="field"><span>目标 host:port（可空 = 证书主域:443）</span><input id="probe-target" type="text" placeholder="acme.example.net:443"></label>
+            <label class="field"><span>SNI（可空 = 证书主域）</span><input id="probe-sni" type="text" placeholder="acme.example.net"></label>
+            <button class="btn primary small" id="probe-run" type="button">握手比对</button>
+          </div>
+          <div id="probe-result" class="list mt8"></div>
+        </div>
       </div>
 
       <div class="subpanel hidden" data-subpanel="expiry">
         <div class="card">
           <h3>证书到期风险看板</h3>
-          <p class="tiny muted">按剩余天数分为已过期、7 天内、30 天内与正常四档。支持 CA 的 ARI 续期建议会显示在域名下方；可勾选多张证书批量续期，点击证书名可查看详情。</p>
+          <p class="tiny muted">按剩余天数分为已过期、7 天内、30 天内与正常四档，并综合私钥完整性与支持 CA 的 ARI 续期建议输出「需立即处理 / 观察中 / 健康」风险分层；可勾选多张证书批量续期，点击证书名可查看详情。</p>
           <div class="stats" id="expiry-stats"></div>
+          <div class="risk-legend" id="expiry-risk"></div>
           <div class="row-actions">
             <button class="btn primary small" id="expiry-renew-batch" type="button" disabled>批量续期已选</button>
             <label class="check"><input id="expiry-force" type="checkbox"><span>强制续签（忽略未到期跳过）</span></label>
             <span class="grow"></span>
             <a class="btn ghost" href="/api/export.csv?kind=jobs" data-csv="jobs">导出任务 CSV</a>
+            <a class="btn ghost" href="/api/export/calendar.ics" title="复制到手机日历订阅，提前 30 天与 7 天提醒">订阅到期日历</a>
           </div>
           <div id="expiry-list" class="list scroll-area"></div>
         </div>

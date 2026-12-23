@@ -205,7 +205,7 @@ func main() {
 	srv.static = http.FileServer(http.FS(sub))
 
 	mux := srv.routes()
-	handler := srv.securityHeaders(srv.requireHTTPS(srv.requireIPAllowlist(mux)))
+	handler := srv.securityHeaders(srv.requireHTTPS(srv.requireIPAllowlist(writeDeadline(mux))))
 
 	httpSrv := &http.Server{
 		Addr:              cfg.Listen,
@@ -241,6 +241,17 @@ func main() {
 	defer cancel()
 	_ = httpSrv.Shutdown(shutdownCtx)
 	log.Println("已退出")
+}
+
+// writeDeadline 为普通路由设置 30s 写超时，避免慢读客户端长期占用连接；
+// 仅任务 SSE 长连接（/api/jobs/{id}/events）豁免。http.Server.WriteTimeout 保持 0。
+func writeDeadline(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !(strings.HasPrefix(r.URL.Path, "/api/jobs/") && strings.HasSuffix(r.URL.Path, "/events")) {
+			_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(30 * time.Second))
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func banner(cfg Config, user string, generated bool, pwd, acmeVer, defaultEmail string, httpsOnly, pinned bool) {
@@ -586,6 +597,13 @@ func (s *Server) routes() *http.ServeMux {
 	mux.HandleFunc("POST /api/notify/quiet", s.requireAuth(s.handleQuietHoursSave))
 	mux.HandleFunc("POST /api/acme/accounts/default", s.requireAuth(s.handleDefaultCASet))
 	mux.HandleFunc("POST /api/acme/accounts/key", s.requireAuth(s.handleACMEAccountKey))
+
+	// v0.1.85 新增：到期日历订阅 / 配置漂移看板 / 部署后 TLS 握手探针（默认关闭）
+	mux.HandleFunc("GET /api/export/calendar.ics", s.requireRead(s.handleCalendarICS))
+	mux.HandleFunc("GET /api/drift", s.requireRead(s.handleDrift))
+	mux.HandleFunc("GET /api/tls/probe/settings", s.requireRead(s.handleTLSProbeSettings))
+	mux.HandleFunc("POST /api/tls/probe/settings", s.requireAuth(s.handleTLSProbeSettingsSave))
+	mux.HandleFunc("POST /api/tls/probe", s.requireAuth(s.handleTLSProbe))
 
 	// 首页：把 __VER__ 换成实际版本，使 app.js/style.css 的 URL 随版本变化，
 	// 绕开反代（nginx proxy_cache）对同名静态文件的旧缓存，升级后无需手动清缓存。

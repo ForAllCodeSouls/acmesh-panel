@@ -18,12 +18,12 @@ jobs:
       - name: 检出代码
         uses: actions/checkout@v7
 
-      - name: 安装 Go 1.26.11
+      - name: 安装 Go 1.26.12
         uses: actions/setup-go@v7
         with:
           # 与 go.mod 的 toolchain 指令、Dockerfile 构建阶段保持一致；
           # 该补丁版本包含标准库安全修复，避免每次 CI 构建基线漂移。
-          go-version: '1.26.11'
+          go-version: '1.26.12'
           cache: false # 依赖较少，关闭缓存避免首次构建卡在缓存恢复
 
       - name: 格式 / 静态检查 / 构建

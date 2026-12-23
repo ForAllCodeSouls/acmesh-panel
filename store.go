@@ -153,6 +153,9 @@ type State struct {
 	// v0.1.71 新增：通知静默窗口与默认 CA 覆盖（仅环境变量未锁定时生效）。
 	QuietHours        QuietHours `json:"quiet_hours"`         // 维护窗口内暂停通知推送
 	DefaultCAOverride string     `json:"default_ca_override"` // 界面切换的默认 CA
+
+	// v0.1.85 新增：部署后 TLS 握手探针（默认关闭，需管理员显式启用）。
+	TLSProbe TLSProbeConfig `json:"tls_probe"`
 }
 
 // Store 负责状态持久化、凭证加解密、密码校验与审计日志。
