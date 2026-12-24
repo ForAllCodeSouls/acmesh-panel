@@ -102,6 +102,11 @@ type Server struct {
 
 	// backupRunMu 保证手动备份与自动补跑不会同时写同一批备份文件。
 	backupRunMu sync.Mutex
+
+	// driftMu 保护定时漂移巡检的去重状态。
+	driftMu        sync.Mutex
+	lastDriftCheck time.Time
+	lastDriftSig   string
 }
 
 func main() {
@@ -188,6 +193,7 @@ func main() {
 		boot:   time.Now(),
 	}
 	srv.sync = NewSyncEngine(store, srv.certs, srv.notify, cfg.SyncDirs)
+	srv.sync.onAfterSync = srv.probeAfterSync
 	srv.jobs.certs = srv.certs
 	srv.retry = NewRetryScheduler(srv.jobs, func() RetryPolicy { return store.Snapshot().RetryPolicy })
 	srv.jobs.retryScheduler = srv.retry
@@ -223,6 +229,7 @@ func main() {
 	go srv.cronLoop(ctx)
 	go srv.updateLoop(ctx)
 	go srv.backupLoop(ctx)
+	go srv.driftLoop(ctx)
 	go srv.notifyRetryLoop(ctx)
 	defer srv.retry.Close()
 
@@ -604,6 +611,8 @@ func (s *Server) routes() *http.ServeMux {
 	mux.HandleFunc("GET /api/tls/probe/settings", s.requireRead(s.handleTLSProbeSettings))
 	mux.HandleFunc("POST /api/tls/probe/settings", s.requireAuth(s.handleTLSProbeSettingsSave))
 	mux.HandleFunc("POST /api/tls/probe", s.requireAuth(s.handleTLSProbe))
+	mux.HandleFunc("GET /api/drift/settings", s.requireRead(s.handleDriftSettings))
+	mux.HandleFunc("POST /api/drift/settings", s.requireAuth(s.handleDriftSettingsSave))
 
 	// 首页：把 __VER__ 换成实际版本，使 app.js/style.css 的 URL 随版本变化，
 	// 绕开反代（nginx proxy_cache）对同名静态文件的旧缓存，升级后无需手动清缓存。

@@ -307,6 +307,12 @@
             <button class="btn ghost small" id="drift-refresh" type="button">重新检测</button>
           </div>
         </div>
+        <div class="row-actions mt8">
+          <label class="check"><input id="drift-enabled" type="checkbox"><span>启用定时巡检（默认关闭）</span></label>
+          <label class="check"><input id="drift-notify" type="checkbox"><span>发现变化时通知</span></label>
+          <label class="field"><span>间隔（分钟）</span><input id="drift-interval" type="number" min="10" max="1440" value="60"></label>
+          <button class="btn ghost small" id="drift-save" type="button">保存巡检设置</button>
+        </div>
         <div id="drift-list" class="list scroll-area"></div>
       </div>
       </div><!-- /同步记录 -->
@@ -404,8 +410,13 @@
           <div class="row-actions">
             <label class="check"><input id="probe-enabled" type="checkbox"><span>启用探针</span></label>
             <label class="check"><input id="probe-private" type="checkbox"><span>允许私网目标（回环始终允许）</span></label>
+            <label class="check"><input id="probe-after-sync" type="checkbox"><span>同步后自动核验线上指纹</span></label>
             <label class="field"><span>超时（秒）</span><input id="probe-timeout" type="number" min="1" max="10" value="5"></label>
             <button class="btn ghost small" id="probe-save" type="button">保存设置</button>
+          </div>
+          <div class="row-actions mt8">
+            <label class="field grow"><span>额外手动探测目标（逗号/换行分隔，host:port，最多 20 个）</span>
+              <input id="probe-targets" type="text" placeholder="acme.example.net:443, 127.0.0.1:8443"></label>
           </div>
           <div class="row-actions mt8">
             <label class="field"><span>证书</span><select id="probe-cert"></select></label>

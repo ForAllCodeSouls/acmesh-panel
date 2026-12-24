@@ -677,4 +677,19 @@ check('登录 IP 滑窗、SSE 上限与任务增量落盘', goAuth.includes('ipF
   && goAcme.includes('maxGlobalSSE') && goAcme.includes('jobDirtySig')
   && goMain.includes('writeDeadline('));
 
+// v0.1.86：同步后 TLS 自动核验 + 配置漂移定时巡检 + 探针目标不丢失
+check('同步后 TLS 探针自动核验', goSync.includes('onAfterSync')
+  && goMain.includes('srv.sync.onAfterSync')
+  && html.includes('id="probe-after-sync"')
+  && app.includes('after_sync: afterSync')
+  && fs.readFileSync(path.join(root, 'tls_probe.go'), 'utf8').includes('probeAfterSync'));
+check('探针额外目标保存不丢失', html.includes('id="probe-targets"')
+  && app.includes("$('#probe-targets').value = (cfg.targets || []).join(', ')")
+  && app.includes('targets,'));
+check('配置漂移定时巡检与变化告警', goMain.includes('GET /api/drift/settings')
+  && goMain.includes('go srv.driftLoop(ctx)')
+  && html.includes('id="drift-enabled"') && html.includes('id="drift-save"')
+  && app.includes("api('/api/drift/settings'")
+  && fs.readFileSync(path.join(root, 'drift.go'), 'utf8').includes('driftBadKeys'));
+
 console.log(`web UI checks: ${passed} passed`);

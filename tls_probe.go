@@ -8,7 +8,6 @@ import (
 	"encoding/hex"
 	"encoding/pem"
 	"errors"
-	"fmt"
 	"net"
 	"net/http"
 	"strconv"
@@ -19,9 +18,10 @@ import (
 // TLSProbeConfig 控制「部署后 TLS 握手探针」。默认关闭：仅在管理员主动开启后可用。
 type TLSProbeConfig struct {
 	Enabled      bool     `json:"enabled"`
-	Targets      []string `json:"targets"`       // 可选额外 host:port，默认探测证书主域名 443
+	Targets      []string `json:"targets"`       // 可选额外 host:port，用于手动探测自定义入口
 	Timeout      int      `json:"timeout"`       // 秒，1-10
 	AllowPrivate bool     `json:"allow_private"` // 允许探测非回环私网地址；回环始终允许（同机反代）
+	AfterSync    bool     `json:"after_sync"`    // 本地同步写入后自动按证书主域:443 核验线上指纹
 }
 
 type tlsProbeReq struct {
@@ -49,10 +49,14 @@ func normalizeTLSProbe(cfg TLSProbeConfig) TLSProbeConfig {
 	}
 	targets := make([]string, 0, len(cfg.Targets))
 	for _, t := range cfg.Targets {
-		t = strings.TrimSpace(t)
-		if t != "" && len(targets) < 20 {
-			targets = append(targets, t)
+		if len(targets) >= 20 {
+			break
 		}
+		host, port, err := parseTLSProbeTarget(t, "")
+		if err != nil {
+			continue // 保存时丢弃非法目标，避免探测时才报错
+		}
+		targets = append(targets, net.JoinHostPort(host, port))
 	}
 	cfg.Targets = targets
 	return cfg
@@ -211,33 +215,9 @@ func (s *Server) handleTLSProbe(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), time.Duration(cfg.Timeout)*time.Second)
 	defer cancel()
-	addrs, err := net.DefaultResolver.LookupIPAddr(ctx, host)
-	if err != nil || len(addrs) == 0 {
-		writeErr(w, http.StatusBadGateway, "目标主机无法解析: "+host)
-		return
-	}
-	if len(addrs) > 16 {
-		addrs = addrs[:16]
-	}
-	var live *x509.Certificate
-	var liveFP string
-	var lastErr error
-	for _, a := range addrs {
-		ip := a.IP
-		if ip.IsUnspecified() || ip.IsMulticast() {
-			continue
-		}
-		if !ip.IsLoopback() && (ip.IsPrivate() || ip.IsLinkLocalUnicast()) && !cfg.AllowPrivate {
-			lastErr = errors.New("目标指向私网地址，如需探测请开启 allow_private")
-			continue
-		}
-		live, liveFP, lastErr = probeTLSHandshake(ctx, ip, port, sni, time.Duration(cfg.Timeout)*time.Second)
-		if lastErr == nil {
-			break
-		}
-	}
-	if lastErr != nil || live == nil {
-		writeErr(w, http.StatusBadGateway, "TLS 握手失败: "+fmt.Sprint(lastErr))
+	live, liveFP, err := probeTarget(ctx, cfg, host, port, sni, time.Duration(cfg.Timeout)*time.Second)
+	if err != nil {
+		writeErr(w, http.StatusBadGateway, "TLS 握手失败: "+err.Error())
 		return
 	}
 	out := tlsProbeResult{
@@ -254,4 +234,118 @@ func (s *Server) handleTLSProbe(w http.ResponseWriter, r *http.Request) {
 		out.Hint = "线上证书与本地不一致：可能尚未同步到目标目录、nginx 未 reload，或 CDN 仍在使用旧证书。"
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// probeTarget 解析 host 并对校验过的 IP 发起 TLS 握手；使用 pinned-IP 防止 DNS rebinding。
+// 私网拦截优先于握手错误，避免后续地址握手失败掩盖安全拒绝原因。
+func probeTarget(ctx context.Context, cfg TLSProbeConfig, host, port, sni string, timeout time.Duration) (*x509.Certificate, string, error) {
+	addrs, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+	if err != nil || len(addrs) == 0 {
+		return nil, "", errors.New("目标主机无法解析: " + host)
+	}
+	if len(addrs) > 16 {
+		addrs = addrs[:16]
+	}
+	var live *x509.Certificate
+	var liveFP string
+	var lastErr error
+	privateBlocked := false
+	for _, a := range addrs {
+		ip := a.IP
+		if ip.IsUnspecified() || ip.IsMulticast() {
+			continue
+		}
+		if !ip.IsLoopback() && (ip.IsPrivate() || ip.IsLinkLocalUnicast()) && !cfg.AllowPrivate {
+			privateBlocked = true
+			continue
+		}
+		live, liveFP, lastErr = probeTLSHandshake(ctx, ip, port, sni, timeout)
+		if lastErr == nil {
+			return live, liveFP, nil
+		}
+	}
+	if privateBlocked && lastErr == nil {
+		return nil, "", errors.New("目标指向私网地址，如需探测请开启 allow_private")
+	}
+	if lastErr != nil {
+		return nil, "", lastErr
+	}
+	return nil, "", errors.New("目标主机无可用地址")
+}
+
+// probeAfterSync 在本地同步实际写入证书后，按证书主域:443 核验线上证书指纹。
+// 仅在管理员同时开启 enabled 与 after_sync 时运行；总预算 12s、最多 5 张证书，
+// 不发送 HTTP 请求，不回显凭证，结果写入审计并在指纹不一致时通知。
+func (s *Server) probeAfterSync(result SyncRunResult) {
+	cfg := normalizeTLSProbe(s.store.Snapshot().TLSProbe)
+	if !cfg.Enabled || !cfg.AfterSync {
+		return
+	}
+	written := map[string]bool{}
+	for _, ev := range result.Events {
+		if ev.Scope != "remote" && ev.Result == "ok" && ev.Source != "" {
+			written[ev.Source] = true
+		}
+	}
+	if len(written) == 0 {
+		return
+	}
+	certs, err := s.certs.Scan()
+	if err != nil {
+		return
+	}
+	type probeJob struct{ host, port, sni, certName string }
+	jobs := make([]probeJob, 0, 5)
+	seen := map[string]bool{}
+	for _, ci := range certs {
+		if !written[ci.Name] || ci.Domain == "" {
+			continue
+		}
+		key := ci.Domain + ":443|" + ci.Name
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		jobs = append(jobs, probeJob{host: ci.Domain, port: "443", sni: ci.Domain, certName: ci.Name})
+		if len(jobs) >= 5 {
+			break
+		}
+	}
+	if len(jobs) == 0 {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+	defer cancel()
+	perProbe := time.Duration(cfg.Timeout) * time.Second
+	if perProbe > 3*time.Second {
+		perProbe = 3 * time.Second
+	}
+	var mismatches, failures []string
+	for _, job := range jobs {
+		localFP, e := localCertFingerprint(s.certs, job.certName)
+		if e != nil {
+			failures = append(failures, job.host+": "+e.Error())
+			continue
+		}
+		_, liveFP, e := probeTarget(ctx, cfg, job.host, job.port, job.sni, perProbe)
+		if e != nil {
+			failures = append(failures, job.host+": "+e.Error())
+			continue
+		}
+		if !strings.EqualFold(localFP, liveFP) {
+			mismatches = append(mismatches, net.JoinHostPort(job.host, job.port)+" (SNI "+job.sni+")")
+		}
+	}
+	if len(mismatches) > 0 {
+		detail := "同步后 TLS 指纹不一致：" + strings.Join(mismatches, ", ")
+		s.store.Audit("system", "127.0.0.1", "tls_probe_mismatch", detail)
+		if s.notify != nil {
+			go s.notify.Send("tls_probe_mismatch", "⚠ 线上证书与本地不一致",
+				detail+"；请检查 nginx 是否已 reload，或 CDN 是否仍在使用旧证书。")
+		}
+	}
+	if len(failures) > 0 {
+		s.store.Audit("system", "127.0.0.1", "tls_probe_failed",
+			"同步后 TLS 探针未能完成："+strings.Join(failures, "；"))
+	}
 }

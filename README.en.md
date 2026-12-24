@@ -68,6 +68,7 @@ The full Chinese README has the detailed step-by-step explanation: [README.md](R
 | **v0.1.81** | ZeroSSL's EAB is explicitly marked optional right under the CA selector; leaving it blank keeps the old behavior (acme.sh obtains EAB using the ACME email). Only Google requires EAB |
 | **v0.1.82** | Added a direct SMTP email notification channel; corrected the misleading ACME email copy — Let's Encrypt stopped expiration emails on 2025-06-04, so use panel notifications or the expiry board |
 | **v0.1.85** | RFC 5545 ICS expiry calendar subscription (30/7-day alarms); read-only config drift board (sync file hashes, ACME email, EAB CA); opt-in post-deploy TLS handshake probe comparing live vs local certificate fingerprints; expiry risk tiers/scores; login IP sliding-window limit, SSE caps and incremental job persistence |
+| **v0.1.86** | Optional post-sync TLS fingerprint verification (bounded to 5 certs / 12s) and scheduled read-only config drift checks with change-only alerts; fixed probe target preservation, private-network error precedence and symlink handling in drift scans |
 
 See [README.md §5.10–5.21](README.md) for details (Chinese; the tables above are the feature summary in each language). The complete HTTP API reference — authentication, read-only token scopes, all endpoints and curl examples — is in [docs/API.md](docs/API.md).
 

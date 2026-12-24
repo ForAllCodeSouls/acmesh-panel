@@ -131,10 +131,11 @@ type syncRunCtx struct {
 
 // SyncEngine 负责执行同步。目录列表为空时禁用（不需要用户配置也能跑）。
 type SyncEngine struct {
-	store  *Store
-	certs  *CertScanner
-	notify *NotifyEngine
-	dirs   []string
+	store       *Store
+	certs       *CertScanner
+	notify      *NotifyEngine
+	dirs        []string
+	onAfterSync func(SyncRunResult) // v0.1.86：同步后可选 TLS 握手核验（默认 nil）
 }
 
 func NewSyncEngine(store *Store, certs *CertScanner, notify *NotifyEngine, dirs []string) *SyncEngine {
@@ -250,13 +251,18 @@ func (e *SyncEngine) run(trigger string, force bool) SyncRunResult {
 			failCount++
 		}
 	}
-	if okCount > 0 {
-		e.notify.Send("cert_synced", "证书同步成功 · "+trigger,
-			fmt.Sprintf("成功覆盖 %d 个证书文件（触发：%s）", okCount, trigger))
+	if e.notify != nil {
+		if okCount > 0 {
+			e.notify.Send("cert_synced", "证书同步成功 · "+trigger,
+				fmt.Sprintf("成功覆盖 %d 个证书文件（触发：%s）", okCount, trigger))
+		}
+		if failCount > 0 {
+			e.notify.Send("sync_failed", "证书同步失败 · "+trigger,
+				fmt.Sprintf("%d 个目标文件写入失败（触发：%s）", failCount, trigger))
+		}
 	}
-	if failCount > 0 {
-		e.notify.Send("sync_failed", "证书同步失败 · "+trigger,
-			fmt.Sprintf("%d 个目标文件写入失败（触发：%s）", failCount, trigger))
+	if e.onAfterSync != nil {
+		e.onAfterSync(result)
 	}
 	return result
 }

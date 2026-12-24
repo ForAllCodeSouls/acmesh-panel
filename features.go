@@ -166,6 +166,16 @@ func (s *Store) SetTLSProbe(cfg TLSProbeConfig) error {
 	return s.mutateState(func(st *State) { st.TLSProbe = normalizeTLSProbe(cfg) })
 }
 
+func (s *Store) DriftConfig() DriftConfig {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return normalizeDrift(s.state.DriftCheck)
+}
+
+func (s *Store) SetDriftConfig(cfg DriftConfig) error {
+	return s.mutateState(func(st *State) { st.DriftCheck = normalizeDrift(cfg) })
+}
+
 func (s *Store) SetLocale(v string) error {
 	return s.mutateState(func(st *State) { st.Locale = v })
 }
@@ -608,10 +618,11 @@ func tokenScopeAllowed(scopes []string, path string) bool {
 		if sc == "overview" && (path == "/api/overview" || path == "/api/storage" ||
 			path == "/api/health/report" || path == "/api/expiry" || path == "/api/ari" ||
 			path == "/api/metrics" || path == "/api/export/calendar.ics" ||
-			path == "/api/drift" || path == "/api/tls/probe/settings") {
+			path == "/api/drift" || path == "/api/drift/settings" ||
+			path == "/api/tls/probe/settings") {
 			return true
 		}
-		if sc == "sync" && path == "/api/drift" {
+		if sc == "sync" && (path == "/api/drift" || path == "/api/drift/settings") {
 			return true
 		}
 	}

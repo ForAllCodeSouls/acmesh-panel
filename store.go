@@ -156,6 +156,9 @@ type State struct {
 
 	// v0.1.85 新增：部署后 TLS 握手探针（默认关闭，需管理员显式启用）。
 	TLSProbe TLSProbeConfig `json:"tls_probe"`
+
+	// v0.1.86 新增：配置漂移定时巡检（默认关闭，只读检测）。
+	DriftCheck DriftConfig `json:"drift_check"`
 }
 
 // Store 负责状态持久化、凭证加解密、密码校验与审计日志。

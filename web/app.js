@@ -2325,6 +2325,25 @@
     } catch (e) { $('#drift-check').textContent = '检测失败'; toast(e.message, 'err'); }
   }
   $('#drift-refresh').addEventListener('click', loadDrift);
+  async function loadDriftSettings() {
+    try {
+      const cfg = await api('/api/drift/settings');
+      $('#drift-enabled').checked = !!cfg.enabled;
+      $('#drift-notify').checked = !!cfg.notify;
+      $('#drift-interval').value = cfg.interval_min || 60;
+    } catch (e) { /* 巡检设置不可用不影响同步页 */ }
+  }
+  $('#drift-save').addEventListener('click', async () => {
+    try {
+      await api('/api/drift/settings', { method: 'POST', body: {
+        enabled: $('#drift-enabled').checked,
+        notify: $('#drift-notify').checked,
+        interval_min: Number($('#drift-interval').value) || 60,
+      } });
+      toast('巡检设置已保存', 'ok');
+    } catch (e) { toast(e.message, 'err'); }
+  });
+  loadDriftSettings();
   $('#sync-q').addEventListener('input', scheduleSyncSearch);
   ['#sync-result', '#sync-scope', '#sync-from', '#sync-to'].forEach((sel) => {
     $(sel)?.addEventListener('change', () => loadSyncEvents(true));
@@ -3148,7 +3167,9 @@
       const cfg = await api('/api/tls/probe/settings');
       $('#probe-enabled').checked = !!cfg.enabled;
       $('#probe-private').checked = !!cfg.allow_private;
+      $('#probe-after-sync').checked = !!cfg.after_sync;
       $('#probe-timeout').value = cfg.timeout || 5;
+      $('#probe-targets').value = (cfg.targets || []).join(', ');
       const sel = $('#probe-cert');
       const certs = state.certs && state.certs.length ? state.certs : (await api('/api/certs')).certs || [];
       const prev = sel.value;
@@ -3157,12 +3178,17 @@
     } catch (e) { /* 探针设置不可用不影响运维页 */ }
   }
   $('#probe-save').addEventListener('click', async () => {
-    if ($('#probe-enabled').checked && !confirm('启用后管理员可对外发起 TLS 握手探测（仅 ClientHello，不发送 HTTP 请求），确认启用？')) return;
+    const enabled = $('#probe-enabled').checked;
+    const afterSync = $('#probe-after-sync').checked;
+    if (enabled && !confirm('启用后管理员可对外发起 TLS 握手探测（仅 ClientHello，不发送 HTTP 请求）；勾选同步后自动核验时会按证书主域 443 探测线上指纹（单次最多 5 张、总预算 12 秒）。确认启用？')) return;
+    const targets = $('#probe-targets').value.split(/[,;\n]+/).map((x) => x.trim()).filter(Boolean);
     try {
       await api('/api/tls/probe/settings', { method: 'POST', body: {
-        enabled: $('#probe-enabled').checked,
+        enabled,
         allow_private: $('#probe-private').checked,
+        after_sync: afterSync,
         timeout: Number($('#probe-timeout').value) || 5,
+        targets,
       } });
       toast('探针设置已保存', 'ok');
     } catch (e) { toast(e.message, 'err'); }
