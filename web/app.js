@@ -22,7 +22,11 @@
     combinedKeyTimer: null,
     auditPage: 0,
     auditTotal: 0,
+    auditSize: 50,
     auditTimer: null,
+    syncSize: 50,
+    diffSize: 50,
+    confirmReturnFocus: null,
     syncPage: 0,
     syncTotal: 0,
     syncTimer: null,
@@ -47,7 +51,6 @@
     accounts: [],
   };
 
-  const AUDIT_PAGE_SIZE = 50;
 
   const $ = (sel, root = document) => root.querySelector(sel);
   const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
@@ -55,6 +58,33 @@
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({
     '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
   }[c]));
+
+  // ---------------- 主题：默认深色，可一键切换浅色 ----------------
+  const THEME_KEY = 'acmesh-theme';
+  const THEME_SUN = '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M4.9 19.1l1.8-1.8M17.3 6.7l1.8-1.8"/></svg>';
+  const THEME_MOON = '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a7 7 0 1 0 10.5 10.5z"/></svg>';
+  function applyTheme(theme) {
+    const t = theme === 'light' ? 'light' : 'dark';
+    document.documentElement.dataset.theme = t;
+    const btn = $('#theme-toggle');
+    if (btn) {
+      // 按钮显示「点击后将切换到的主题」：深色下显示太阳，浅色下显示月亮。
+      btn.innerHTML = t === 'light' ? THEME_MOON : THEME_SUN;
+      btn.setAttribute('aria-label', t === 'light' ? '切换到深色主题' : '切换到浅色主题');
+      btn.title = btn.getAttribute('aria-label');
+    }
+  }
+  function initTheme() {
+    let saved = 'dark';
+    try { saved = localStorage.getItem(THEME_KEY) || 'dark'; } catch (e) { /* 隐私模式忽略 */ }
+    applyTheme(saved);
+  }
+  initTheme();
+  $('#theme-toggle').addEventListener('click', () => {
+    const next = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light';
+    applyTheme(next);
+    try { localStorage.setItem(THEME_KEY, next); } catch (e) { /* 隐私模式忽略 */ }
+  });
 
   // 一次性按钮：提交期间禁用并改文案，防止双击重复创建任务（吊销/移除不可逆）。
   // 调用方在成功分支会 closeModal，届时按钮随弹窗销毁；失败分支恢复可点。
@@ -85,7 +115,15 @@
         body: body !== undefined ? JSON.stringify(body) : undefined,
       });
     } catch (e) {
-      throw new Error('网络请求失败或超时');
+      // 区分「请求超时」与「连不上服务」，给用户可理解的提示（规则 19/20）。
+      if (e && e.name === 'AbortError') {
+        const err = new Error('请求超时，请检查网络后重试');
+        err.code = 'timeout';
+        throw err;
+      }
+      const err = new Error('连不上面板服务，请确认服务在线或稍后重试');
+      err.code = 'network';
+      throw err;
     } finally {
       clearTimeout(timeout);
     }
@@ -124,13 +162,124 @@
   }
 
   // ---------------- UI 基础 ----------------
+  const TOAST_MAX = 4;
+  // 全局提示：成功绿 / 警告黄 / 错误红；最多同时 4 条，点击可提前关闭。
   function toast(msg, type = '') {
+    const box = $('#toasts');
+    if (!box) return;
+    const kind = type === 'err' ? 'err' : (type === 'warn' ? 'warn' : 'ok');
+    while (box.children.length >= TOAST_MAX) box.firstElementChild.remove();
     const div = document.createElement('div');
-    div.className = 'toast ' + type;
+    div.className = 'toast ' + kind;
     div.textContent = msg;
-    $('#toasts').appendChild(div);
-    setTimeout(() => { div.style.opacity = '0'; div.style.transition = 'opacity .3s'; }, 2600);
-    setTimeout(() => div.remove(), 3000);
+    div.title = '点击关闭';
+    let gone = false;
+    const dismiss = () => {
+      if (gone) return;
+      gone = true;
+      div.classList.add('leaving');
+      setTimeout(() => div.remove(), 320);
+    };
+    div.addEventListener('click', dismiss);
+    box.appendChild(div);
+    // 错误信息留久一点，方便看清原因；成功/警告稍短，不打扰操作。
+    setTimeout(dismiss, kind === 'err' ? 4200 : 2800);
+  }
+
+  // 统一加载态：给容器加淡化禁用状态；原来为空时插入「加载中」占位。
+  // 返回的 done/fail 负责收尾，fail 会把空容器换成友好错误提示而不是空白。
+  function loadingHTML(text = '加载中…') {
+    return `<div class="loading-box"><span class="spinner" aria-hidden="true"></span><span>${esc(text)}</span></div>`;
+  }
+  function beginLoad(sel, text = '加载中…', mode = 'block', colspan = 6) {
+    const el = typeof sel === 'string' ? $(sel) : sel;
+    if (!el) return { done() {}, fail() {} };
+    const empty = !el.children.length && !el.textContent.trim();
+    el.classList.add('is-loading');
+    if (empty) {
+      el.innerHTML = mode === 'row'
+        ? `<tr><td colspan="${colspan}">${loadingHTML(text)}</td></tr>`
+        : loadingHTML(text);
+    }
+    return {
+      done() { el.classList.remove('is-loading'); },
+      fail(msg) {
+        el.classList.remove('is-loading');
+        if (empty) {
+          el.innerHTML = mode === 'row'
+            ? `<tr><td colspan="${colspan}">${loadingHTML('加载失败：' + (msg || '请稍后重试'))}</td></tr>`
+            : `<div class="empty"><p>加载失败</p><p class="tiny muted">${esc(msg || '请稍后重试')}</p></div>`;
+        }
+      },
+    };
+  }
+
+  // 统一确认弹窗：替代浏览器原生 confirm，风格与其他弹窗一致；返回 Promise<boolean>。
+  let confirmResolve = null;
+  function confirmDialog(message, opts = {}) {
+    const title = opts.title || '请确认';
+    const okLabel = opts.ok || '确认';
+    const danger = opts.danger !== false;
+    const body = String(message == null ? '' : message).trim().startsWith('<')
+      ? message : `<p class="confirm-text">${esc(message || '')}</p>`;
+    return new Promise((resolve) => {
+      // 罕见情况下前一个确认未收尾（如连续触发两次），按取消结算，避免悬空。
+      if (confirmResolve) { const prev = confirmResolve; confirmResolve = null; prev(false); }
+      confirmResolve = resolve;
+      state.confirmReturnFocus = document.activeElement;
+      $('#confirm-title').textContent = title;
+      $('#confirm-body').innerHTML = body;
+      const ok = $('#confirm-ok');
+      ok.textContent = okLabel;
+      ok.className = 'btn ' + (danger ? 'danger' : 'primary');
+      $('#confirm').classList.remove('hidden');
+      setTimeout(() => $('#confirm-cancel').focus(), 30);
+    });
+  }
+  function settleConfirm(v) {
+    if (!confirmResolve) return;
+    const resolver = confirmResolve;
+    confirmResolve = null;
+    $('#confirm').classList.add('hidden');
+    $('#confirm-body').innerHTML = '';
+    if (state.confirmReturnFocus && state.confirmReturnFocus.isConnected) {
+      state.confirmReturnFocus.focus();
+    }
+    state.confirmReturnFocus = null;
+    resolver(v);
+  }
+  $('#confirm-ok').addEventListener('click', () => settleConfirm(true));
+  $('#confirm-cancel').addEventListener('click', () => settleConfirm(false));
+  $('#confirm-x').addEventListener('click', () => settleConfirm(false));
+  $('#confirm').addEventListener('click', (e) => { if (e.target.id === 'confirm') settleConfirm(false); });
+  // 统一的分页增强：保留原有「上一页/下一页/第 N 页」，追加跳页与每页条数（规则 22）。
+  // cfg: { pagerSel, sizeKey, onJump(page), onSize(n), defaultSize }
+  function enhancePager(cfg) {
+    const wrap = $(cfg.pagerSel);
+    if (!wrap) return;
+    const jump = document.createElement('span');
+    jump.className = 'pager-jump';
+    jump.innerHTML = `<label>跳至 <input type="number" min="1" step="1" id="${cfg.sizeKey}-jump" aria-label="跳转到指定页"> 页</label>`;
+    const size = document.createElement('span');
+    size.className = 'pager-size';
+    size.innerHTML = `<label><select id="${cfg.sizeKey}-size" aria-label="每页显示条数">` +
+      [10, 25, 50, 100].map((n) => `<option value="${n}"${n === (cfg.defaultSize || 50) ? ' selected' : ''}>每页 ${n} 条</option>`).join('') +
+      '</select></label>';
+    wrap.appendChild(size);
+    wrap.appendChild(jump);
+    const jumpInput = $(`#${cfg.sizeKey}-jump`);
+    if (jumpInput) {
+      jumpInput.addEventListener('keydown', (e) => {
+        if (e.key !== 'Enter') return;
+        e.preventDefault();
+        const v = parseInt(jumpInput.value, 10);
+        if (v > 0) cfg.onJump(v);
+        jumpInput.value = '';
+      });
+      jumpInput.addEventListener('blur', () => { jumpInput.value = ''; });
+    }
+    const sizeSel = $(`#${cfg.sizeKey}-size`);
+    if (sizeSel) sizeSel.addEventListener('change', () => cfg.onSize(parseInt(sizeSel.value, 10) || cfg.defaultSize || 50));
   }
 
   function openModal(title, bodyHTML, footHTML) {
@@ -182,8 +331,9 @@
   $('#overlay').addEventListener('click', closeDrawer);
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
-    // 只关最上层：从抽屉里打开子弹窗时，按一次 Escape 先回到抽屉
-    if (!$('#modal').classList.contains('hidden')) closeModal();
+    // 只关最上层：确认框 → 弹窗 → 抽屉，逐层退回
+    if (!$('#confirm').classList.contains('hidden')) settleConfirm(false);
+    else if (!$('#modal').classList.contains('hidden')) closeModal();
     else if (!$('#drawer').classList.contains('hidden')) closeDrawer();
   });
   // Tab 焦点陷阱：键盘用户不会跑到被弹窗遮住的背景上
@@ -199,6 +349,7 @@
   };
   trapTab('#modal');
   trapTab('#drawer');
+  trapTab('#confirm');
 
   async function copyText(text, label = '已复制') {
     try {
@@ -211,10 +362,11 @@
         ta.style.opacity = '0';
         document.body.appendChild(ta);
         ta.select();
-        document.execCommand('copy');
+        const ok = document.execCommand('copy');
         ta.remove();
+        if (!ok) throw new Error('execCommand copy failed');
       }
-      toast(label, '');
+      toast(label, 'ok');
     } catch (e) {
       toast('复制失败，请手动选择文本', 'err');
     }
@@ -235,16 +387,45 @@
   // ---------------- 认证 ----------------
   function showLogin(msg) {
     if (state.logES) { state.logES.close(); state.logES = null; }
+    // 会话失效或退出登录时清理残留弹层，避免遮罩卡在页面上（规则 21）。
+    settleConfirm(false);
+    closeModal();
+    closeDrawer();
     state.user = null;
     state.csrf = null;
     $('#main-view').classList.add('hidden');
+    $('#offline-view').classList.add('hidden');
     $('#login-view').classList.remove('hidden');
+    document.title = '登录 · acmesh panel';
     $('#login-error').textContent = msg || '';
     setTimeout(() => $('#login-user').focus(), 30);
   }
 
+  // 服务离线/网络超时兜底页：不把用户踢回登录页，也不显示空白（规则 19）。
+  function showOffline(msg) {
+    if (state.logES) { state.logES.close(); state.logES = null; }
+    settleConfirm(false);
+    closeModal();
+    closeDrawer();
+    $('#login-view').classList.add('hidden');
+    $('#main-view').classList.add('hidden');
+    $('#offline-view').classList.remove('hidden');
+    document.title = tr('offline.title') + ' · acmesh panel';
+    // 优先使用当前界面的三语文案；首次启动尚未识别语言时回落到中文默认文案。
+    $('#offline-msg').textContent = tr('offline.msg', '') || $('#offline-msg').textContent;
+    setTimeout(() => $('#offline-retry').focus(), 30);
+  }
+  $('#offline-retry').addEventListener('click', async () => {
+    const btn = $('#offline-retry');
+    const restore = busyButton(btn, '连接中…');
+    if (!restore) return;
+    await boot();
+    restore();
+  });
+
   function showMain() {
     $('#login-view').classList.add('hidden');
+    $('#offline-view').classList.add('hidden');
     $('#main-view').classList.remove('hidden');
     $('#sb-user').textContent = state.user;
   }
@@ -310,14 +491,19 @@
       // 刷新页面后回到上次所在页面，而不是总是证书首页
       let saved = 'certs';
       try { saved = localStorage.getItem('acmesh-view-' + state.user) || 'certs'; } catch (e) { /* ignore */ }
-      if (titles[saved]) switchView(saved);
+      if (titles[saved] && titles[saved][0]) switchView(saved);
     } catch (e) {
-      if (e.message !== '未登录') showLogin('');
+      if (e.message === '未登录') return; // api() 已静默切回登录页
+      if (e && (e.code === 'network' || e.code === 'timeout')) { showOffline(e.message); return; }
+      showLogin('');
     }
   }
 
   async function loadAll() {
-    await Promise.all([loadCatalog(), loadNotifyCatalog(), loadCerts(), loadJobs()]);
+    // 各模块并行加载且互不拖累：某个接口失败只提示该模块，首屏其余部分照常可用。
+    const results = await Promise.allSettled([loadCatalog(), loadNotifyCatalog(), loadCerts(), loadJobs()]);
+    const failed = results.find((r) => r.status === 'rejected');
+    if (failed) toast(`部分数据没加载出来：${failed.reason && failed.reason.message ? failed.reason.message : '请稍后刷新重试'}`, 'warn');
     // 凭证列表必须随启动加载：签发弹窗的「凭证来源」依赖 state.saved。
     // 必须在 loadCatalog 之后串行执行——两者都会写 state.catalog，并发会互相覆盖 providers。
     await loadProviders();
@@ -338,6 +524,7 @@
   };
 
   function switchView(v) {
+    if (!titles[v]) v = 'certs'; // 旧版本存下的未知页签兜底，避免整页报错
     state.view = v;
     try { localStorage.setItem('acmesh-view-' + state.user, v); } catch (e) { /* 隐私模式忽略 */ }
     $$('.nav-item').forEach((b) => b.classList.toggle('active', b.dataset.view === v));
@@ -345,8 +532,11 @@
       $('#view-' + k).classList.toggle('hidden', k !== v);
     });
     const [t, s] = titles[v];
-    $('#page-title').textContent = tr('title.' + v, t);
+    const title = tr('title.' + v, t);
+    $('#page-title').textContent = title;
     $('#page-sub').textContent = tr('sub.' + v, s);
+    // 浏览器标签标题随页面变化，多标签时容易区分（规则 39）
+    document.title = `${title} · acmesh panel`;
     // 签发只在证书页有意义；其它页隐藏，避免误点后跳回证书页
     $('#issue-btn').classList.toggle('hidden', v !== 'certs');
     window.scrollTo({ top: 0, behavior: 'auto' });
@@ -415,14 +605,16 @@
 
   // ---------------- 证书 ----------------
   async function loadCerts() {
+    const ld = beginLoad('#cert-list');
     try {
       const r = await api('/api/certs');
       state.certs = r.certs || [];
       renderStats();
       renderCerts();
     } catch (e) {
+      ld.fail(e.message);
       toast(e.message, 'err');
-    }
+    } finally { ld.done(); }
   }
 
   function renderStats() {
@@ -514,8 +706,8 @@
   });
   $('#refresh-btn').addEventListener('click', async () => {
     const btn = $('#refresh-btn');
+    const oldHTML = btn.innerHTML;
     btn.disabled = true;
-    const old = btn.textContent;
     btn.textContent = '刷新中…';
     try {
       await loadAll();
@@ -526,8 +718,23 @@
       else if (state.view === 'security') await loadSecurity();
       else if (state.view === 'settings') { await loadSysInfo(); await loadAudit(); }
       toast('已刷新');
+    } catch (e) {
+      toast(e.message || '刷新失败，请稍后重试', 'err');
+    } finally {
+      btn.disabled = false;
+      btn.innerHTML = oldHTML; // 恢复「图标 + 文案」，不能只恢复文本
     }
-    finally { btn.disabled = false; btn.textContent = old; }
+  });
+  // 快捷键：R = 刷新当前页。输入框聚焦或弹层打开时不抢按键；按钮 title 有提示。
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'r' && e.key !== 'R') return;
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    const t = e.target;
+    if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
+    if (!$('#modal').classList.contains('hidden') || !$('#confirm').classList.contains('hidden') || !$('#drawer').classList.contains('hidden')) return;
+    if ($('#main-view').classList.contains('hidden')) return;
+    e.preventDefault();
+    $('#refresh-btn').click();
   });
 
   // ---------------- 证书详情抽屉 ----------------
@@ -669,6 +876,30 @@
     const d = new Date(t);
     if (isNaN(d.getTime())) return '-';
     return d.toLocaleString('zh-CN', { hour12: false });
+  }
+
+  // 相对时间：用于较长时间的可读提示（规则 27），例如「3 小时前」「刚刚」。
+  function relTime(t) {
+    if (!t || String(t).startsWith('0001')) return '';
+    const d = new Date(t);
+    if (isNaN(d.getTime())) return '';
+    const diff = Date.now() - d.getTime();
+    const abs = Math.abs(diff);
+    const units = [[30 * 86400000, '个月'], [86400000, '天'], [3600000, '小时'], [60000, '分钟']];
+    for (const [ms, label] of units) {
+      if (abs >= ms) {
+        const v = Math.floor(abs / ms);
+        return diff >= 0 ? `${v} ${label}前` : `${v} ${label}后`;
+      }
+    }
+    return '刚刚';
+  }
+
+  // 绝对时间 + 相对时间，用于悬停提示，不改变列表原有排版。
+  function timeWithRel(t) {
+    const abs = fmtTime(t);
+    const rel = relTime(t);
+    return abs === '-' ? '-' : `${abs}（${rel}）`;
   }
 
   // ---------------- 私钥查看（二次确认） ----------------
@@ -1153,12 +1384,16 @@
 
   // ---------------- 任务 ----------------
   async function loadJobs() {
+    const ld = beginLoad('#job-list');
     try {
       const r = await api('/api/jobs');
       state.jobs = r.jobs || [];
       renderJobs();
       refreshJobsBadge();
-    } catch (e) { /* silent */ }
+    } catch (e) {
+      ld.fail(e.message);
+      toast(e.message, 'err');
+    } finally { ld.done(); }
   }
 
   function refreshJobsBadge() {
@@ -1203,7 +1438,7 @@
       row.innerHTML = `
         <div class="row-main minw0">
           <div class="row-title">${esc(j.title)}</div>
-          <div class="tiny muted mt2">${esc(fmtTime(j.created))} · ${esc(j.kind)}</div>
+          <div class="tiny muted mt2" title="${esc(timeWithRel(j.created))}">${esc(fmtTime(j.created))} · ${esc(j.kind)}</div>
         </div>
         ${retryable ? '<button class="btn small job-retry-btn" type="button" title="用原参数重新执行">重试</button>' : ''}
         ${reissueable ? '<button class="btn small ghost job-reissue-btn" type="button" title="恢复原参数并修改后重新签发">重选</button>' : ''}
@@ -1328,6 +1563,7 @@
   };
 
   async function loadNotifyFailures() {
+    const ld = beginLoad('#notify-fail-list');
     try {
       const r = await api('/api/notify/failures');
       const list = r.failures || [];
@@ -1345,14 +1581,17 @@
           <button class="btn small ghost" data-fail-action="resend" data-fail-id="${f.id}" type="button">重发</button>
           <button class="btn small ghost" data-fail-action="delete" data-fail-id="${f.id}" type="button">忽略</button>
         </div>`).join('') : '<p class="tiny muted">暂无发送失败记录。</p>';
-    } catch (e) { /* ignore */ }
+    } catch (e) {
+      ld.fail(e.message);
+      toast(e.message, 'err');
+    } finally { ld.done(); }
   }
   $('#notify-fail-refresh')?.addEventListener('click', () => loadNotifyFailures());
   $('#notify-fail-list')?.addEventListener('click', async (e) => {
     const btn = e.target.closest('[data-fail-action]');
     if (!btn) return;
     const action = btn.dataset.failAction;
-    if (action === 'delete' && !confirm('忽略这条失败记录？后续自动重试也会取消。')) return;
+    if (action === 'delete' && !(await confirmDialog('忽略这条失败记录？后续自动重试也会取消。'))) return;
     const restore = busyButton(btn, '处理中…');
     if (!restore) return;
     try {
@@ -1462,7 +1701,7 @@
           } catch (ex) { toast(ex.message, 'err'); }
           finally { btn.disabled = false; }
         } else if (act === 'del') {
-          if (!confirm(`确定删除通知渠道「${n.name}」？`)) return;
+          if (!(await confirmDialog(`确定删除通知渠道「${n.name}」？`))) return;
           try {
             await api(`/api/notify/${encodeURIComponent(id)}`, { method: 'DELETE' });
             toast('已删除');
@@ -1604,7 +1843,7 @@
           </div>
           <button class="btn small danger" data-del-eab="${esc(c.name)}">删除</button>`;
         row.querySelector('[data-del-eab]').addEventListener('click', async () => {
-          if (!confirm(`确定删除 EAB 凭证「${c.name}」？已签发的证书不受影响。`)) return;
+          if (!(await confirmDialog(`确定删除 EAB 凭证「${c.name}」？已签发的证书不受影响。`))) return;
           try {
             await api(`/api/eab-creds/${encodeURIComponent(c.name)}`, { method: 'DELETE' });
             toast('已删除');
@@ -1647,7 +1886,7 @@
         </div>
         <button class="btn small danger" data-del="${esc(c.name)}">删除</button>`;
       row.querySelector('[data-del]').addEventListener('click', async () => {
-        if (!confirm(`确定删除凭证「${c.name}」？已签发的证书不受影响，但后续续期可能需要重新配置。`)) return;
+        if (!(await confirmDialog(`确定删除凭证「${c.name}」？已签发的证书不受影响，但后续续期可能需要重新配置。`))) return;
         try {
           await api(`/api/providers/${encodeURIComponent(c.name)}`, { method: 'DELETE' });
           toast('已删除');
@@ -1784,7 +2023,7 @@
       $('#sys-info').innerHTML = rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}${k === '密码来源' ? '<div class="tiny muted">环境变量只在首次启动（数据库里还没有密码时）写入账号密码；之后以数据库为准，Web 上「修改账号 / 修改密码」会持久保存，重启不会被 env 覆盖。忘记密码可用 ACME_PANEL_RESET_CREDENTIALS=1 配合 env 显式重置一次。数据库只存 PBKDF2 哈希，不存明文。任何方式都无法防止主机本身被入侵。</div>' : ''}${k === '面板版本' ? '<span id="update-slot"></span>' : ''}${k === '数据存储' ? '<span id="storage-slot" class="tiny muted"></span>' : ''}</dd>`).join('');
       checkUpdate();
       checkStorage();
-    } catch (e) { /* ignore */ }
+    } catch (e) { toast('系统信息没加载出来：' + e.message, 'warn'); }
   }
 
   // 版本检测：默认走后端缓存（后台按频次自动刷新），force=1 时立即请求 GitHub。
@@ -1893,6 +2132,7 @@
 
   async function loadAudit(resetPage = false) {
     if (resetPage) state.auditPage = 0;
+    const ld = beginLoad('#audit-table tbody', '加载中…', 'row', 5);
     const seq = state.auditSeq = (state.auditSeq || 0) + 1;
     const f = auditFilters();
     const exportBtn = $('#audit-export');
@@ -1903,8 +2143,8 @@
     }
     const p = new URLSearchParams();
     Object.entries(f).forEach(([k, v]) => { if (v) p.set(k, v); });
-    p.set('limit', String(AUDIT_PAGE_SIZE));
-    p.set('offset', String(state.auditPage * AUDIT_PAGE_SIZE));
+    p.set('limit', String(state.auditSize));
+    p.set('offset', String(state.auditPage * state.auditSize));
     try {
       const r = await api('/api/audit?' + p.toString());
       if (seq !== state.auditSeq) return; // 旧筛选条件的响应不得覆盖新结果
@@ -1912,7 +2152,7 @@
       const tb = $('#audit-table tbody');
       tb.innerHTML = (r.entries || []).map((e) => `
         <tr>
-          <td class="muted">${esc(fmtTime(e.ts))}</td>
+          <td class="muted" title="${esc(timeWithRel(e.ts))}">${esc(fmtTime(e.ts))}</td>
           <td>${esc(e.user || '-')}</td>
           <td class="muted">${esc(e.ip || '-')}</td>
           <td><span class="chip">${esc(e.action)}</span></td>
@@ -1937,16 +2177,19 @@
       if (staleFilter) { loadAudit(true); return; }
 
       const shown = (r.entries || []).length;
-      const from = state.auditTotal ? state.auditPage * AUDIT_PAGE_SIZE + 1 : 0;
-      const to = state.auditPage * AUDIT_PAGE_SIZE + shown;
+      const from = state.auditTotal ? state.auditPage * state.auditSize + 1 : 0;
+      const to = state.auditPage * state.auditSize + shown;
       const cnt = $('#audit-count');
       if (cnt) cnt.textContent = `共 ${state.auditTotal} 条` + (state.auditTotal ? `，显示 ${from}-${to}` : '');
       const pageEl = $('#audit-page');
-      if (pageEl) pageEl.textContent = `第 ${state.auditPage + 1} 页 / 共 ${Math.max(1, Math.ceil(state.auditTotal / AUDIT_PAGE_SIZE))} 页`;
+      if (pageEl) pageEl.textContent = `第 ${state.auditPage + 1} 页 / 共 ${Math.max(1, Math.ceil(state.auditTotal / state.auditSize))} 页`;
       const prev = $('#audit-prev'), next = $('#audit-next');
       if (prev) prev.disabled = state.auditPage <= 0;
       if (next) next.disabled = to >= state.auditTotal;
-    } catch (e) { /* ignore */ }
+    } catch (e) {
+      ld.fail(e.message);
+      toast(e.message, 'err');
+    } finally { ld.done(); }
   }
 
   function scheduleAuditSearch() {
@@ -1970,7 +2213,16 @@
     if (state.auditPage > 0) { state.auditPage--; loadAudit(); }
   });
   $('#audit-next').addEventListener('click', () => {
-    if ((state.auditPage + 1) * AUDIT_PAGE_SIZE < state.auditTotal) { state.auditPage++; loadAudit(); }
+    if ((state.auditPage + 1) * state.auditSize < state.auditTotal) { state.auditPage++; loadAudit(); }
+  });
+  enhancePager({
+    pagerSel: '#audit-pager', sizeKey: 'audit', defaultSize: 50,
+    onJump: (page) => {
+      const pages = Math.max(1, Math.ceil(state.auditTotal / state.auditSize));
+      state.auditPage = Math.min(Math.max(page, 1), pages) - 1;
+      loadAudit();
+    },
+    onSize: (n) => { state.auditSize = n; state.auditPage = 0; loadAudit(); },
   });
 
   $('#user-form').addEventListener('submit', async (e) => {
@@ -2038,7 +2290,7 @@
     const box = $('#force-https');
     if (!box || box.disabled) return;
     const on = box.checked;
-    if (on && !confirm('开启后，直接通过 IP / 端口访问面板（包括当前页面）会立即被拒绝，只能通过 HTTPS 反代地址访问。请确认反代已传递 X-Forwarded-Proto: https。确定开启？')) {
+    if (on && !(await confirmDialog('开启后，直接通过 IP / 端口访问面板（包括当前页面）会立即被拒绝，只能通过 HTTPS 反代地址访问。请确认反代已传递 X-Forwarded-Proto: https。确定开启？'))) {
       box.checked = false;
       return;
     }
@@ -2067,7 +2319,7 @@
   $('#update-check-now').addEventListener('click', () => checkUpdate(true));
 
   $('#cleanup-now').addEventListener('click', async () => {
-    if (!confirm('立即清理会按当前保留天数永久删除旧任务、审计与同步记录，不可撤销。确定继续？')) return;
+    if (!(await confirmDialog('立即清理会按当前保留天数永久删除旧任务、审计与同步记录，不可撤销。确定继续？'))) return;
     const btn = $('#cleanup-now');
     btn.disabled = true;
     try {
@@ -2094,7 +2346,6 @@
   let syncRules = [];
   let syncSeenCount = 0;
   let remoteHosts = [];
-  const SYNC_PAGE_SIZE = 50;
 
   async function loadSync() {
     try {
@@ -2153,11 +2404,15 @@
     }).join('');
   }
 
+  // 字节大小自动换算 B/KB/MB/GB/TB；非法或负值给出占位，避免显示 NaN（规则 28）。
   function fmtSize(n) {
-    if (!n && n !== 0) return '—';
-    if (n < 1024) return n + ' B';
-    if (n < 1024 * 1024) return (n / 1024).toFixed(1) + ' KB';
-    return (n / 1024 / 1024).toFixed(1) + ' MB';
+    const v = Number(n);
+    if (n == null || n === '' || isNaN(v) || v < 0) return '—';
+    if (v < 1024) return v + ' B';
+    const units = ['KB', 'MB', 'GB', 'TB'];
+    let x = v / 1024, i = 0;
+    while (x >= 1024 && i < units.length - 1) { x /= 1024; i++; }
+    return x.toFixed(x >= 100 ? 0 : 1) + ' ' + units[i];
   }
 
   function renderSyncRules() {
@@ -2203,20 +2458,21 @@
 
   async function loadSyncEvents(resetPage = false) {
     if (resetPage) state.syncPage = 0;
+    const ld = beginLoad('#sync-event-list');
     const seq = state.syncSeq = (state.syncSeq || 0) + 1;
     const f = syncFilters();
     const p = new URLSearchParams();
     Object.entries(f).forEach(([k, v]) => { if (v) p.set(k, v); });
-    p.set('limit', String(SYNC_PAGE_SIZE));
-    p.set('offset', String(state.syncPage * SYNC_PAGE_SIZE));
+    p.set('limit', String(state.syncSize));
+    p.set('offset', String(state.syncPage * state.syncSize));
     try {
       const r = await api('/api/sync/events?' + p.toString());
       if (seq !== state.syncSeq) return; // 旧筛选条件的响应不得覆盖新结果
       state.syncTotal = r.total || 0;
       const entries = r.entries || [];
       renderSyncEvents(entries);
-      const from = state.syncTotal ? state.syncPage * SYNC_PAGE_SIZE + 1 : 0;
-      const to = state.syncPage * SYNC_PAGE_SIZE + entries.length;
+      const from = state.syncTotal ? state.syncPage * state.syncSize + 1 : 0;
+      const to = state.syncPage * state.syncSize + entries.length;
       const cnt = $('#sync-count');
       if (cnt) {
         const ok = entries.filter((e) => e.result === 'ok').length;
@@ -2226,11 +2482,14 @@
           + ` · 本页 ✓${ok} !${fail} ·${skip}`;
       }
       const pageEl = $('#sync-page');
-      if (pageEl) pageEl.textContent = `第 ${state.syncPage + 1} 页 / 共 ${Math.max(1, Math.ceil(state.syncTotal / SYNC_PAGE_SIZE))} 页`;
+      if (pageEl) pageEl.textContent = `第 ${state.syncPage + 1} 页 / 共 ${Math.max(1, Math.ceil(state.syncTotal / state.syncSize))} 页`;
       const prev = $('#sync-prev'), next = $('#sync-next');
       if (prev) prev.disabled = state.syncPage <= 0;
       if (next) next.disabled = to >= state.syncTotal;
-    } catch (e) { /* 静默：同步页数据加载失败时保留上次的记录 */ }
+    } catch (e) {
+      ld.fail(e.message);
+      toast(e.message, 'err');
+    } finally { ld.done(); }
   }
 
   // 本地写入与远程同步的结果合并展示；后端已把同批次事件合并，这里负责分层呈现。
@@ -2359,7 +2618,16 @@
     if (state.syncPage > 0) { state.syncPage--; loadSyncEvents(); }
   });
   $('#sync-next').addEventListener('click', () => {
-    if ((state.syncPage + 1) * SYNC_PAGE_SIZE < state.syncTotal) { state.syncPage++; loadSyncEvents(); }
+    if ((state.syncPage + 1) * state.syncSize < state.syncTotal) { state.syncPage++; loadSyncEvents(); }
+  });
+  enhancePager({
+    pagerSel: '#sync-pager', sizeKey: 'sync', defaultSize: 50,
+    onJump: (page) => {
+      const pages = Math.max(1, Math.ceil(state.syncTotal / state.syncSize));
+      state.syncPage = Math.min(Math.max(page, 1), pages) - 1;
+      loadSyncEvents();
+    },
+    onSize: (n) => { state.syncSize = n; state.syncPage = 0; loadSyncEvents(); },
   });
 
   // ---------------- 远程主机同步 ----------------
@@ -2540,7 +2808,7 @@
     const tip = force
       ? '强制同步会读取目标机器上的证书文件，与面板已签名证书对比，命中的文件全部用最新证书/私钥覆盖，继续？'
       : '将读取目标机器上的证书文件，与面板已签名证书对比，只覆盖内容变化过的文件，继续？';
-    if (!confirm(tip)) return;
+    if (!(await confirmDialog(tip))) return;
     const btn = $('#remote-push');
     btn.disabled = true;
     btn.textContent = '同步中…';
@@ -2576,7 +2844,7 @@
       } catch (ex) { toast(ex.message, 'err'); }
       finally { btn.disabled = false; }
     } else if (del) {
-      if (!confirm('确定删除这台远程主机？')) return;
+      if (!(await confirmDialog('确定删除这台远程主机？'))) return;
       try {
         await api('/api/remote/hosts/' + encodeURIComponent(del.dataset.remoteDel), { method: 'DELETE' });
         toast('已删除'); await loadSync();
@@ -2668,7 +2936,7 @@
   });
   $('#sync-run').addEventListener('click', async () => {
     const force = $('#sync-force').checked;
-    if (force && !confirm('强制同步会重新覆盖所有匹配到的证书和私钥，确定继续？')) return;
+    if (force && !(await confirmDialog('强制同步会重新覆盖所有匹配到的证书和私钥，确定继续？'))) return;
     const btn = $('#sync-run');
     btn.disabled = true;
     btn.textContent = '同步中…';
@@ -2684,7 +2952,7 @@
     finally { btn.disabled = false; btn.textContent = '立即同步'; }
   });
   $('#sync-clear-events').addEventListener('click', async () => {
-    if (!confirm('确定清空全部同步记录？此操作不可撤销。')) return;
+    if (!(await confirmDialog('确定清空全部同步记录？此操作不可撤销。'))) return;
     try {
       await api('/api/sync/events', { method: 'DELETE' });
       toast('同步记录已清空');
@@ -2748,7 +3016,7 @@
 
   $('#backup-import').addEventListener('click', async () => {
     if (!backupPayload) return;
-    if (!confirm('恢复会覆盖当前全部配置与同步记录，且不可撤销。确定继续？')) return;
+    if (!(await confirmDialog('恢复会覆盖当前全部配置与同步记录，且不可撤销。确定继续？'))) return;
     const btn = $('#backup-import');
     btn.disabled = true; btn.textContent = '恢复中…';
     try {
@@ -2774,7 +3042,7 @@
       'title.settings': '设置', 'sub.settings': '账号安全、系统运行、审计、备份恢复与支持',
       'nav.certs': '证书', 'nav.jobs': '任务', 'nav.notify': '通知', 'nav.creds': 'DNS 凭证',
       'nav.sync': '证书同步', 'nav.lifecycle': '生命周期', 'nav.ops': '运维中心',
-      'nav.security': '安全中心', 'nav.settings': '设置', 'refresh': '↻ 刷新', 'issue': '＋ 签发证书',
+      'nav.security': '安全中心', 'nav.settings': '设置', 'refresh': '刷新', 'issue': '签发证书',
       'logout': '退出登录',
     },
     en: {
@@ -2789,7 +3057,7 @@
       'title.settings': 'Settings', 'sub.settings': 'Account, runtime, audit, backup and support',
       'nav.certs': 'Certs', 'nav.jobs': 'Jobs', 'nav.notify': 'Notify', 'nav.creds': 'DNS Creds',
       'nav.sync': 'Sync', 'nav.lifecycle': 'Lifecycle', 'nav.ops': 'Operations',
-      'nav.security': 'Security', 'nav.settings': 'Settings', 'refresh': '↻ Refresh', 'issue': '＋ Issue',
+      'nav.security': 'Security', 'nav.settings': 'Settings', 'refresh': 'Refresh', 'issue': 'Issue',
       'logout': 'Sign out',
     },
     ja: {
@@ -2804,7 +3072,7 @@
       'title.settings': '設定', 'sub.settings': 'アカウント、システム、監査、バックアップ、サポート',
       'nav.certs': '証明書', 'nav.jobs': 'ジョブ', 'nav.notify': '通知', 'nav.creds': 'DNS 認証',
       'nav.sync': '同期', 'nav.lifecycle': 'ライフサイクル', 'nav.ops': '運用',
-      'nav.security': 'セキュリティ', 'nav.settings': '設定', 'refresh': '↻ 更新', 'issue': '＋ 発行',
+      'nav.security': 'セキュリティ', 'nav.settings': '設定', 'refresh': '更新', 'issue': '発行',
       'logout': 'ログアウト',
     },
   };
@@ -2820,6 +3088,9 @@
       'login.user': '账号',
       'login.pass': '密码',
       'login.submit': '登录',
+      'offline.title': '暂时连不上面板服务',
+      'offline.msg': '服务可能正在重启，或当前网络不稳定。稍等片刻再试即可。',
+      'offline.retry': '重新连接',
       'nav.group.certs': '证书管理',
       'nav.group.lifecycle': '证书生命周期',
       'nav.group.ops': '运维与安全',
@@ -2872,6 +3143,9 @@
       'login.user': 'Account',
       'login.pass': 'Password',
       'login.submit': 'Sign in',
+      'offline.title': 'Cannot reach the panel service',
+      'offline.msg': 'The service may be restarting, or the network is unstable. Please try again in a moment.',
+      'offline.retry': 'Reconnect',
       'nav.group.certs': 'Certificate management',
       'nav.group.lifecycle': 'Certificate lifecycle',
       'nav.group.ops': 'Operations & security',
@@ -2924,6 +3198,9 @@
       'login.user': 'アカウント',
       'login.pass': 'パスワード',
       'login.submit': 'ログイン',
+      'offline.title': 'パネルサービスに接続できません',
+      'offline.msg': 'サービスが再起動中か、ネットワークが不安定です。しばらくしてから再度お試しください。',
+      'offline.retry': '再接続',
       'nav.group.certs': '証明書管理',
       'nav.group.lifecycle': '証明書ライフサイクル',
       'nav.group.ops': '運用とセキュリティ',
@@ -2997,8 +3274,15 @@
         el.textContent = I18N[state.locale][k];
       }
     });
-    $('#refresh-btn').textContent = tr('refresh');
-    $('#issue-btn').textContent = tr('issue');
+    // 顶栏按钮带线性图标：只替换文字节点，避免切语言后图标被 textContent 清掉。
+    [['#refresh-btn', 'refresh'], ['#issue-btn', 'issue']].forEach(([sel, key]) => {
+      const b = $(sel);
+      if (!b) return;
+      const label = tr(key);
+      const texts = Array.from(b.childNodes).filter((n) => n.nodeType === 3);
+      if (texts.length) texts[texts.length - 1].nodeValue = label;
+      else b.appendChild(document.createTextNode(label));
+    });
     $('#logout-btn').textContent = tr('logout');
     $('#page-title').textContent = tr('title.' + state.view, titles[state.view][0]);
     $('#page-sub').textContent = tr('sub.' + state.view, titles[state.view][1]);
@@ -3118,7 +3402,7 @@
   $('#batch-run').addEventListener('click', async () => {
     const domains = $('#batch-domains').value.split('\n').map((s) => s.trim()).filter(Boolean);
     if (!domains.length) { toast('请先填写域名，每行一个', 'warn'); return; }
-    if (!confirm(`将所选域名排队签发（同一主域的裸域与泛域会合并为一张证书），确认继续？`)) return;
+    if (!(await confirmDialog(`将所选域名排队签发（同一主域的裸域与泛域会合并为一张证书），确认继续？`))) return;
     const btn = busyButton($('#batch-run'), '排队中…');
     try {
       const body = {
@@ -3180,7 +3464,7 @@
   $('#probe-save').addEventListener('click', async () => {
     const enabled = $('#probe-enabled').checked;
     const afterSync = $('#probe-after-sync').checked;
-    if (enabled && !confirm('启用后管理员可对外发起 TLS 握手探测（仅 ClientHello，不发送 HTTP 请求）；勾选同步后自动核验时会按证书主域 443 探测线上指纹（单次最多 5 张、总预算 12 秒）。确认启用？')) return;
+    if (enabled && !(await confirmDialog('启用后管理员可对外发起 TLS 握手探测（仅 ClientHello，不发送 HTTP 请求）；勾选同步后自动核验时会按证书主域 443 探测线上指纹（单次最多 5 张、总预算 12 秒）。确认启用？'))) return;
     const targets = $('#probe-targets').value.split(/[,;\n]+/).map((x) => x.trim()).filter(Boolean);
     try {
       await api('/api/tls/probe/settings', { method: 'POST', body: {
@@ -3218,13 +3502,17 @@
   }
 
   async function loadHealthHistory() {
+    const ld = beginLoad('#health-history');
     try {
       const r = await api('/api/health/report');
       const list = r.history || [];
       $('#health-history').innerHTML = list.length ? list.slice(0, 10).map((h) =>
         `<div class="row"><span class="grow">${fmtTime(h.ts)}</span>${statusPill(h.overall)}<span class="tiny muted">${(h.checks || []).length} 项</span></div>`).join('')
         : '<p class="tiny muted">尚无自检记录。</p>';
-    } catch (e) { /* 静默 */ }
+    } catch (e) {
+      ld.fail(e.message);
+      toast(e.message, 'err');
+    } finally { ld.done(); }
   }
 
   $('#health-run').addEventListener('click', async () => {
@@ -3305,7 +3593,7 @@
       if (legend) legend.innerHTML = `<span>${tr('risk.legend')}：</span>` +
         ['urgent', 'watch', 'healthy'].map((k) =>
           `<span class="risk-chip ${k}">${tr('risk.' + k)} ${tierCount[k]}</span>`).join('');
-      $('#expiry-list').innerHTML = rows.length ? rows.join('') : '<p class="tiny muted">尚未识别到证书。</p>';
+      $('#expiry-list').innerHTML = rows.length ? rows.join('') : '<div class="empty"><p>还没有识别到证书</p><p class="tiny muted">签发或导入证书后会自动出现在这里</p></div>';
       syncExpirySelection();
     } catch (e) { toast(e.message, 'err'); }
   }
@@ -3323,7 +3611,7 @@
     const names = pickedExpiry();
     if (!names.length) return;
     const force = $('#expiry-force').checked;
-    if (!confirm(`将为 ${names.length} 张证书排队续期${force ? '（强制续签）' : ''}，确认继续？`)) return;
+    if (!(await confirmDialog(`将为 ${names.length} 张证书排队续期${force ? '（强制续签）' : ''}，确认继续？`))) return;
     const btn = busyButton($('#expiry-renew-batch'), '排队中…');
     try {
       const r = await api('/api/expiry/renew', {
@@ -3350,6 +3638,7 @@
   });
 
   async function loadBackups() {
+    const ld = beginLoad('#backup-list');
     try {
       const r = await api('/api/backups');
       state.backups = r.records || [];
@@ -3363,11 +3652,14 @@
       $('#ab-last').textContent = cfg.last_run ? ('上次备份：' + fmtTime(cfg.last_run) + ' · ' + (cfg.last_result || '')) : '尚未执行过自动备份';
       $('#backup-list').innerHTML = state.backups.length ? state.backups.map((b) => `<div class="row">
         <span class="chip ${b.status === 'ok' ? 'ok' : 'bad'}">${esc(b.kind)}</span>
-        <span class="grow"><strong>${esc(b.name)}</strong><div class="tiny muted">${fmtTime(b.ts)} · ${fmtSize(b.size)} · ${esc(b.detail || '')}</div></span>
+        <span class="grow"><strong>${esc(b.name)}</strong><div class="tiny muted" title="${esc(timeWithRel(b.ts))}">${esc(fmtTime(b.ts))} · ${fmtSize(b.size)} · ${esc(b.detail || '')}</div></span>
         <button class="btn small ghost" data-backup-read="${esc(b.id)}">读取</button>
         <button class="btn small ghost" data-backup-del="${esc(b.id)}">删除</button>
-      </div>`).join('') : '<p class="tiny muted">尚无备份记录。</p>';
-    } catch (e) { toast(e.message, 'err'); }
+      </div>`).join('') : '<div class="empty"><p>还没有备份</p><p class="tiny muted">点击「立即备份」创建第一份</p></div>';
+    } catch (e) {
+      ld.fail(e.message);
+      toast(e.message, 'err');
+    } finally { ld.done(); }
   }
 
   $('#autobackup-form').addEventListener('submit', async (e) => {
@@ -3419,7 +3711,7 @@
       } catch (err) { toast(err.message, 'err'); }
     }
     if (delId) {
-      if (!confirm('删除这份备份？此操作不可撤销。')) return;
+      if (!(await confirmDialog('删除这份备份？此操作不可撤销。'))) return;
       try {
         await api('/api/backups/' + delId.dataset.backupDel, { method: 'DELETE' });
         toast('已删除'); await loadBackups();
@@ -3428,15 +3720,19 @@
   });
 
   async function loadSchedules() {
+    const ld = beginLoad('#schedule-list');
     try {
       const r = await api('/api/schedules');
       state.schedules = r.items || [];
-      $('#schedule-list').innerHTML = state.schedules.map((s) => `<div class="row">
+      $('#schedule-list').innerHTML = state.schedules.length ? state.schedules.map((s) => `<div class="row">
         <span class="chip ${s.enabled ? 'ok' : ''}">${s.enabled ? '启用' : '停用'}</span>
         <span class="grow"><strong>${esc(s.name)}</strong><div class="tiny muted">${esc(s.description)} · ${esc(s.detail)}</div></span>
         <span class="tiny muted">下次：${esc(s.next_run)}</span>
-      </div>`).join('');
-    } catch (e) { toast(e.message, 'err'); }
+      </div>`).join('') : '<div class="empty"><p>还没有计划任务</p><p class="tiny muted">开启自动续期检测或自动备份后会自动出现</p></div>';
+    } catch (e) {
+      ld.fail(e.message);
+      toast(e.message, 'err');
+    } finally { ld.done(); }
   }
 
   // ---------- 安全中心 ----------
@@ -3445,6 +3741,7 @@
   }
 
   async function loadSessions() {
+    const ld = beginLoad('#session-list');
     try {
       const r = await api('/api/sessions');
       state.sessions = r.sessions || [];
@@ -3453,13 +3750,16 @@
         <span class="chip ${s.current ? 'ok' : ''}">${s.current ? '当前' : '其它'}</span>
         <span class="grow"><strong>${esc(s.ip)}</strong><div class="tiny muted">${esc(s.ua || '未知客户端')} · 登录 ${fmtTime(s.created)} · 活跃 ${fmtTime(s.last_seen)}</div></span>
         ${s.current ? '' : `<button class="btn small ghost" data-session-revoke="${esc(s.id)}">下线</button>`}
-      </div>`).join('');
-    } catch (e) { toast(e.message, 'err'); }
+      </div>`).join('') || '<div class="empty"><p>没有活跃会话</p></div>';
+    } catch (e) {
+      ld.fail(e.message);
+      toast(e.message, 'err');
+    } finally { ld.done(); }
   }
 
   $('#session-list').addEventListener('click', async (e) => {
     const b = e.target.closest('[data-session-revoke]');
-    if (!b || !confirm('确认强制下线该会话？')) return;
+    if (!b || !(await confirmDialog('确认强制下线该会话？'))) return;
     try {
       await api('/api/sessions/' + encodeURIComponent(b.dataset.sessionRevoke), { method: 'DELETE' });
       toast('会话已下线'); await loadSessions();
@@ -3467,7 +3767,7 @@
   });
 
   $('#sessions-revoke-others').addEventListener('click', async () => {
-    if (!confirm('确认下线除当前会话以外的所有会话？')) return;
+    if (!(await confirmDialog('确认下线除当前会话以外的所有会话？'))) return;
     try {
       const r = await api('/api/sessions/revoke-others', { method: 'POST', body: {} });
       toast(`已下线 ${r.kicked} 个会话`); await loadSessions();
@@ -3501,6 +3801,7 @@
   });
 
   async function loadTokens() {
+    const ld = beginLoad('#token-list');
     try {
       const r = await api('/api/tokens');
       state.tokens = r.tokens || [];
@@ -3508,12 +3809,15 @@
         <span class="chip ${t.enabled ? 'ok' : ''}">${esc(t.prefix)}</span>
         <span class="grow"><strong>${esc(t.name)}</strong><div class="tiny muted">权限：${esc((t.scopes || []).join(', ') || '全部只读')} · 创建 ${fmtTime(t.created)} · 最近使用 ${t.last_used ? fmtTime(t.last_used) : '从未'}</div></span>
         <button class="btn small ghost" data-token-del="${esc(t.id)}">删除</button>
-      </div>`).join('') : '<p class="tiny muted">尚未创建令牌。</p>';
+      </div>`).join('') : '<div class="empty"><p>还没有只读令牌</p><p class="tiny muted">填写名称并选择权限范围即可创建</p></div>';
       const u = await api('/api/tokens/usage');
       $('#token-usage').innerHTML = `<ul>${u.rules.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` +
         u.examples.map((x) => `<div class="mt4"><strong>${esc(x.name)}</strong><pre>${esc(x.cmd)}</pre></div>`).join('') +
         `<p class="tiny muted">Header：${esc(u.header)}。白名单与 HTTPS 策略同样生效。</p>`;
-    } catch (e) { toast(e.message, 'err'); }
+    } catch (e) {
+      ld.fail(e.message);
+      toast(e.message, 'err');
+    } finally { ld.done(); }
   }
 
   $('#token-create').addEventListener('click', async () => {
@@ -3534,7 +3838,7 @@
 
   $('#token-list').addEventListener('click', async (e) => {
     const b = e.target.closest('[data-token-del]');
-    if (!b || !confirm('删除该令牌？使用它的脚本会立即失去访问权限。')) return;
+    if (!b || !(await confirmDialog('删除该令牌？使用它的脚本会立即失去访问权限。'))) return;
     try {
       await api('/api/tokens/' + encodeURIComponent(b.dataset.tokenDel), { method: 'DELETE' });
       toast('令牌已删除'); await loadTokens();
@@ -3543,10 +3847,11 @@
 
   async function loadDiffs() {
     const seq = ++state.diffSeq;
+    const ld = beginLoad('#diff-list');
     try {
       const q = new URLSearchParams({
         action: $('#diff-action').value, category: $('#diff-category').value,
-        limit: '50', offset: String(state.diffPage * 50),
+        limit: String(state.diffSize), offset: String(state.diffPage * state.diffSize),
       });
       const r = await api('/api/config-diffs?' + q.toString());
       if (seq !== state.diffSeq) return;
@@ -3561,11 +3866,14 @@
         <span class="grow"><strong>${esc(d.action)}</strong><div class="tiny muted">${fmtTime(d.ts)} · ${esc(d.user || 'system')} · ${esc(d.ip)}</div>
         <div class="tiny">变更前：<code>${esc(d.before || '（空）')}</code></div>
         <div class="tiny">变更后：<code>${esc(d.after || '（空）')}</code></div></span>
-      </div>`).join('') : '<p class="tiny muted">暂无配置变更记录。</p>';
-      $('#diff-page').textContent = `第 ${state.diffPage + 1} 页 / 共 ${Math.ceil(state.diffTotal / 50) || 1} 页（${state.diffTotal} 条）`;
+      </div>`).join('') : '<div class="empty"><p>还没有配置变更</p><p class="tiny muted">修改同步规则、通知或安全设置后会记录在这里</p></div>';
+      $('#diff-page').textContent = `第 ${state.diffPage + 1} 页 / 共 ${Math.ceil(state.diffTotal / state.diffSize) || 1} 页（${state.diffTotal} 条）`;
       $('#diff-prev').disabled = state.diffPage === 0;
-      $('#diff-next').disabled = (state.diffPage + 1) * 50 >= state.diffTotal;
-    } catch (e) { toast(e.message, 'err'); }
+      $('#diff-next').disabled = (state.diffPage + 1) * state.diffSize >= state.diffTotal;
+    } catch (e) {
+      ld.fail(e.message);
+      toast(e.message, 'err');
+    } finally { ld.done(); }
   }
 
   function scheduleDiffSearch() {
@@ -3579,7 +3887,16 @@
   });
   $('#diff-prev').addEventListener('click', () => { if (state.diffPage > 0) { state.diffPage--; loadDiffs(); } });
   $('#diff-next').addEventListener('click', () => {
-    if ((state.diffPage + 1) * 50 < state.diffTotal) { state.diffPage++; loadDiffs(); }
+    if ((state.diffPage + 1) * state.diffSize < state.diffTotal) { state.diffPage++; loadDiffs(); }
+  });
+  enhancePager({
+    pagerSel: '#diff-pager', sizeKey: 'diff', defaultSize: 50,
+    onJump: (page) => {
+      const pages = Math.max(1, Math.ceil(state.diffTotal / state.diffSize));
+      state.diffPage = Math.min(Math.max(page, 1), pages) - 1;
+      loadDiffs();
+    },
+    onSize: (n) => { state.diffSize = n; state.diffPage = 0; loadDiffs(); },
   });
 
   // ---------- 界面语言切换 ----------

@@ -36,6 +36,16 @@
 
 </section>
 
+<!-- ============ 离线 / 服务不可用兜底 ============ -->
+<section id="offline-view" class="login hidden" role="alert">
+  <div class="login-card offline-card">
+    <svg class="offline-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3l18 18"/><path d="M8.5 16.5a5 5 0 0 1 7 0"/><path d="M5 12.5a10 10 0 0 1 5-2.6"/><path d="M14 10a10 10 0 0 1 5 2.5"/><path d="M12 20h.01"/></svg>
+    <h2 data-i18n="offline.title">暂时连不上面板服务</h2>
+    <p id="offline-msg" data-i18n="offline.msg">服务可能正在重启，或当前网络不稳定。稍等片刻再试即可。</p>
+    <button class="btn primary" id="offline-retry" type="button" data-i18n="offline.retry">重新连接</button>
+  </div>
+</section>
+
 <!-- ============ 主界面 ============ -->
 <div id="main-view" class="app hidden">
   <aside class="sidebar">
@@ -45,18 +55,18 @@
     </div>
     <nav id="nav">
       <div class="nav-label" data-i18n="nav.group.certs">证书管理</div>
-      <button class="nav-item active" data-view="certs"><span>▤</span>证书</button>
-      <button class="nav-item" data-view="jobs"><span>⟳</span>任务<span id="job-badge" class="badge hidden">0</span></button>
-      <button class="nav-item" data-view="notify"><span>◎</span>通知</button>
-      <button class="nav-item" data-view="creds"><span>☁</span>DNS 凭证</button>
-      <button class="nav-item" data-view="sync"><span>⇄</span>证书同步</button>
+      <button class="nav-item active" data-view="certs"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5"/><path d="M9.5 13.5l1.8 1.8 3.4-3.4"/></svg>证书</button>
+      <button class="nav-item" data-view="jobs"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.7"/><path d="M20 4v4h-4"/></svg>任务<span id="job-badge" class="badge hidden">0</span></button>
+      <button class="nav-item" data-view="notify"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 9a6 6 0 1 0-12 0c0 6-2.5 7-2.5 8h17C20.5 16 18 15 18 9z"/><path d="M10 20.5h4"/></svg>通知</button>
+      <button class="nav-item" data-view="creds"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="16" r="3.2"/><path d="M10.4 13.6L19.5 4.5"/><path d="M16 8l2.5 2.5"/></svg>DNS 凭证</button>
+      <button class="nav-item" data-view="sync"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h15l-3.5-3.5"/><path d="M20 16H5l3.5 3.5"/></svg>证书同步</button>
       <div class="nav-label" data-i18n="nav.group.lifecycle">证书生命周期</div>
-      <button class="nav-item" data-view="lifecycle"><span>◈</span>生命周期</button>
+      <button class="nav-item" data-view="lifecycle"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l9 4.8-9 4.8-9-4.8z"/><path d="M3 12l9 4.8 9-4.8"/><path d="M3 16.2l9 4.8 9-4.8"/></svg>生命周期</button>
       <div class="nav-label" data-i18n="nav.group.ops">运维与安全</div>
-      <button class="nav-item" data-view="ops"><span>✚</span>运维中心</button>
-      <button class="nav-item" data-view="security"><span>⛨</span>安全中心</button>
+      <button class="nav-item" data-view="ops"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l2.5-6 5 12L17 12h4"/></svg>运维中心</button>
+      <button class="nav-item" data-view="security"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M9 12l2.2 2.2L15.2 10"/></svg>安全中心</button>
       <div class="nav-label" data-i18n="nav.group.system">系统</div>
-      <button class="nav-item" data-view="settings"><span>⚙</span>设置</button>
+      <button class="nav-item" data-view="settings"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M4.6 4.6l2.1 2.1M17.3 17.3l2.1 2.1M3 12h3M18 12h3M4.6 19.4l2.1-2.1M17.3 6.7l2.1-2.1"/></svg>设置</button>
     </nav>
     <div class="sidebar-foot">
       <div class="tiny muted" id="sb-user">-</div>
@@ -72,8 +82,9 @@
       </div>
       <div class="topbar-actions">
         <a id="update-banner" class="update-banner hidden" target="_blank" rel="noopener noreferrer"></a>
-        <button class="btn ghost" id="refresh-btn" title="刷新">↻ 刷新</button>
-        <button class="btn primary" id="issue-btn">＋ 签发证书</button>
+        <button class="icon-btn theme-toggle" id="theme-toggle" type="button" aria-label="切换浅色/深色主题" title="切换浅色/深色主题"></button>
+        <button class="btn ghost" id="refresh-btn" type="button" title="刷新（快捷键 R）"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.7"/><path d="M20 4v4h-4"/></svg>刷新</button>
+        <button class="btn primary" id="issue-btn" type="button"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>签发证书</button>
       </div>
     </header>
 
@@ -290,7 +301,7 @@
           <button class="btn small ghost" id="sync-reset" type="button">重置</button>
         </div>
         <div id="sync-event-list" class="list scroll-area"></div>
-        <div class="audit-pager">
+        <div class="audit-pager" id="sync-pager">
           <button class="btn small ghost" id="sync-prev" type="button">← 上一页</button>
           <span class="tiny muted" id="sync-page">第 1 页</span>
           <button class="btn small ghost" id="sync-next" type="button">下一页 →</button>
@@ -548,7 +559,7 @@
             <a class="btn ghost" href="/api/export.csv?kind=diff" data-csv="diff">导出 CSV</a>
           </div>
           <div id="diff-list" class="list scroll-area"></div>
-          <div class="audit-pager">
+          <div class="audit-pager" id="diff-pager">
             <button class="btn small ghost" id="diff-prev" type="button">← 上一页</button>
             <span class="tiny muted" id="diff-page">第 1 页</span>
             <button class="btn small ghost" id="diff-next" type="button">下一页 →</button>
@@ -673,7 +684,7 @@
             <tbody></tbody>
           </table>
         </div>
-        <div class="audit-pager">
+        <div class="audit-pager" id="audit-pager">
           <button class="btn small ghost" id="audit-prev" type="button">← 上一页</button>
           <span class="tiny muted" id="audit-page">第 1 页</span>
           <button class="btn small ghost" id="audit-next" type="button">下一页 →</button>
@@ -747,16 +758,25 @@
 <aside id="drawer" class="drawer hidden">
   <div class="drawer-head">
     <div><h3 id="drawer-title">证书详情</h3><p class="tiny muted" id="drawer-sub"></p></div>
-    <button class="icon-btn" id="drawer-close" aria-label="关闭">✕</button>
+    <button class="icon-btn" id="drawer-close" aria-label="关闭"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
   </div>
   <div class="drawer-body" id="drawer-body"></div>
 </aside>
 
 <div id="modal" class="modal hidden">
   <div class="modal-card" id="modal-card">
-    <div class="modal-head"><h3 id="modal-title"></h3><button class="icon-btn" id="modal-close" aria-label="关闭">✕</button></div>
+    <div class="modal-head"><h3 id="modal-title"></h3><button class="icon-btn" id="modal-close" aria-label="关闭"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
     <div class="modal-body" id="modal-body"></div>
     <div class="modal-foot" id="modal-foot"></div>
+  </div>
+</div>
+
+<!-- 统一确认弹窗：独立于主弹窗，可从任意层级（含已打开的弹窗）叠加调用 -->
+<div id="confirm" class="modal confirm-layer hidden" role="alertdialog" aria-modal="true" aria-labelledby="confirm-title">
+  <div class="modal-card confirm">
+    <div class="modal-head"><h3 id="confirm-title"></h3><button class="icon-btn" id="confirm-x" aria-label="关闭"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+    <div class="modal-body" id="confirm-body"></div>
+    <div class="modal-foot"><button class="btn ghost" id="confirm-cancel" type="button">取消</button><button class="btn danger" id="confirm-ok" type="button">确认</button></div>
   </div>
 </div>
 

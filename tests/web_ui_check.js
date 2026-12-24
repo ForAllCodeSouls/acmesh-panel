@@ -147,7 +147,41 @@ check('危险按钮防重复提交', app.includes('function busyButton') && app.
 check('SSE 重连清空日志避免重复', app.includes('es.onopen = () => { logEl.textContent = \'\'; };'));
 check('PEM 异步竞态加序号与 DOM 校验', app.includes('let pemSeq = 0') && app.includes('seq !== pemSeq')
   && app.includes('combCertEl.isConnected'));
-check('不可逆操作二次确认', app.includes("confirm('确定清空全部同步记录") && app.includes("confirm('立即清理会按当前保留天数"));
+check('不可逆操作二次确认走统一弹窗', app.includes("confirmDialog('确定清空全部同步记录")
+  && app.includes("confirmDialog('立即清理会按当前保留天数")
+  && !/!confirm\(/.test(app) && html.includes('id="confirm"') && app.includes('function confirmDialog('));
+check('确认弹窗支持取消/遮罩/Esc 收尾', app.includes('function settleConfirm(')
+  && app.includes("if (e.target.id === 'confirm') settleConfirm(false)")
+  && app.includes('settleConfirm(false);') && app.includes("trapTab('#confirm')"));
+check('深色优先并支持一键浅色切换', html.includes('id="theme-toggle"')
+  && css.includes('html[data-theme="light"]') && app.includes("localStorage.getItem(THEME_KEY)")
+  && app.includes("dataset.theme = t") && css.includes('transition: background-color .25s ease'));
+check('离线兜底页与重试', html.includes('id="offline-view"') && html.includes('id="offline-retry"')
+  && app.includes('function showOffline(') && app.includes("e.code === 'network'"));
+check('异步请求区分超时与断网', app.includes("e.name === 'AbortError'") && app.includes("err.code = 'timeout'")
+  && app.includes("err.code = 'network'"));
+check('统一 loading 与错误占位', app.includes('function beginLoad(')
+  && app.includes('function loadingHTML(') && css.includes('.spinner')
+  && app.includes("beginLoad('#audit-table tbody'") && app.includes("beginLoad('#cert-list')"));
+check('统一分页支持跳页与每页条数', app.includes('function enhancePager(')
+  && html.includes('id="audit-pager"') && html.includes('id="sync-pager"') && html.includes('id="diff-pager"')
+  && app.includes("pagerSel: '#audit-pager'") && app.includes('每页 ${n} 条'));
+check('页面标题随页签变化', app.includes('document.title = `${title} · acmesh panel`'));
+check('浏览器图标统一为线性 SVG', /^\.ico \{/m.test(css)
+  && !/<span>[▤⟳◎☁⇄◈✚⛨⚙]<\/span>/.test(html) && (html.match(/class="ico"/g) || []).length >= 9);
+check('大小换算支持 GB/TB 且非法值兜底', app.includes("const units = ['KB', 'MB', 'GB', 'TB']")
+  && app.includes("isNaN(v) || v < 0"));
+check('Toast 三色与数量上限', app.includes('const TOAST_MAX = 4') && css.includes('.toast.ok')
+  && css.includes('.toast.warn') && css.includes('.toast.err'));
+check('长列表时间悬停显示相对时间', app.includes('function relTime(') && app.includes('function timeWithRel(')
+  && app.includes('title="${esc(timeWithRel(e.ts))}"'));
+check('表格固定表头不透明且隔行变色', css.includes('background: var(--head-bg); position: sticky')
+  && css.includes('.table tbody tr:nth-child(even) td'));
+check('列表空状态与加载失败提示统一', app.includes('<div class="empty"><p>还没有备份</p>')
+  && app.includes('<div class="empty"><p>还没有只读令牌</p>')
+  && app.includes("ld.fail(e.message)"));
+check('刷新按钮保留图标并捕获异常', app.includes('const oldHTML = btn.innerHTML')
+  && app.includes('btn.innerHTML = oldHTML') && app.includes("if (e.key !== 'r' && e.key !== 'R') return"));
 check('429 登录倒计时禁用按钮', app.includes('err.retryAfter') && app.includes('countdown = true'));
 check('SSH 端口/用户名使用已定义栅格类', app.includes('<div class="grid2">') && !app.includes('field-row'));
 check('CSS 只有一套设计令牌', (css.match(/:root\s*\{/g) || []).length === 1);
