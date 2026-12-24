@@ -319,6 +319,10 @@ check('强制 HTTPS 静默断连且放行健康检查', goMain.includes('srv.req
   && goMain.includes('srv.requireIPAllowlist(')
   && goMain.includes('r.URL.Path == "/api/health"') && goMain.includes('dropConnection(w)')
   && goMain.includes('http.Hijacker') && !goMain.includes('httpsOnlyPage'));
+check('敏感路径探测在最外层静默断连', goMain.includes('handler := rejectSensitivePaths(')
+  && goMain.includes('func isSensitivePath(') && goMain.includes('".git"')
+  && goMain.includes('".svn"') && goMain.includes('".hg"') && goMain.includes('".env"')
+  && goMain.includes('url.PathUnescape'));
 check('环境变量覆盖与恢复说明已文档化',
   fs.readFileSync(path.join(root, '.env.example'), 'utf8').includes('ACME_PANEL_FORCE_HTTPS=1')
   && fs.readFileSync(path.join(root, 'README.md'), 'utf8').includes('ACME_PANEL_FORCE_HTTPS=0')

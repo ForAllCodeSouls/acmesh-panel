@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -211,7 +212,7 @@ func main() {
 	srv.static = http.FileServer(http.FS(sub))
 
 	mux := srv.routes()
-	handler := srv.securityHeaders(srv.requireHTTPS(srv.requireIPAllowlist(writeDeadline(mux))))
+	handler := rejectSensitivePaths(srv.securityHeaders(srv.requireHTTPS(srv.requireIPAllowlist(writeDeadline(mux)))))
 
 	httpSrv := &http.Server{
 		Addr:              cfg.Listen,
@@ -397,6 +398,42 @@ func dropConnection(w http.ResponseWriter) {
 		return
 	}
 	_ = conn.Close()
+}
+
+// rejectSensitivePaths 在最外层静默断开针对版本控制元数据与 .env 文件的探测。
+// 面板静态资源只来自内嵌 web/*，这类路径本来一律 404；在入口直接断连可避免
+// 扫描流量进入业务链路与日志，也不回任何可供指纹识别的响应。
+func rejectSensitivePaths(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if isSensitivePath(r.URL.EscapedPath()) || isSensitivePath(r.URL.Path) {
+			dropConnection(w)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func isSensitivePath(raw string) bool {
+	p := strings.ToLower(strings.ReplaceAll(raw, "\\", "/"))
+	// 两层解码即可覆盖 %2e%67%69%74 与双重编码绕过，且不会误伤合法域名点号。
+	for range 2 {
+		decoded, err := url.PathUnescape(p)
+		if err != nil || decoded == p {
+			break
+		}
+		p = strings.ToLower(strings.ReplaceAll(decoded, "\\", "/"))
+	}
+	for _, seg := range strings.Split(p, "/") {
+		switch seg {
+		case ".git", ".svn", ".hg", ".bzr", ".cvs",
+			".gitmodules", ".gitconfig", ".gitignore", ".gitattributes", ".hgignore", ".env":
+			return true
+		}
+		if strings.HasPrefix(seg, ".env.") || strings.HasPrefix(seg, ".env-") {
+			return true
+		}
+	}
+	return false
 }
 
 // requireHTTPS 在开关生效时静默断连非 HTTPS 请求。
