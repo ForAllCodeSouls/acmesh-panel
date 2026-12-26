@@ -25,7 +25,7 @@
   --sp-3: 12px;
   --sp-4: 16px;
   --sp-5: 24px;
-  --fs-xs: 11.5px;
+  --fs-xs: 12px;
   --fs-sm: 12.5px;
   --fs-base: 14px;
   --fs-lg: 17px;
@@ -582,7 +582,7 @@ html[data-theme="light"] .drawer { box-shadow: -24px 0 50px -30px #16324c55; }
 .callout-list { margin: 8px 0 0; padding-left: 18px; }
 .callout-list li { margin: 3px 0; }
 .check { display: flex; gap: 9px; align-items: center; font-size: 12.5px; color: var(--text); cursor: pointer; }
-.check input { width: 15px; height: 15px; margin: 0; flex: 0 0 auto; accent-color: var(--accent); }
+.check input { width: 18px; height: 18px; margin: 0; flex: 0 0 auto; accent-color: var(--accent); }
 .check.card { background: var(--card); border: 1px solid var(--line-soft); border-radius: var(--radius-sm); padding: 10px 12px; }
 .check.card:hover { border-color: var(--panel-line-hover); }
 .notifier-row .cert-meta { margin-top: 4px; }
@@ -664,9 +664,10 @@ html[data-theme="light"] .drawer { box-shadow: -24px 0 50px -30px #16324c55; }
   .modal-foot { flex-wrap: wrap; padding-bottom: calc(14px + env(safe-area-inset-bottom)); }
   .modal-foot .btn { flex: 1 1 auto; min-width: 96px; justify-content: center; }
   .pem-actions .btn { flex: 1 1 auto; min-width: 104px; justify-content: center; }
-  .btn { min-height: 38px; }
-  /* 16px 输入字号避免 iOS Safari 聚焦时自动放大页面 */
+  .btn { min-height: 44px; }
+  /* 16px 输入字号避免 iOS Safari 聚焦时自动放大页面；移动端控件高度对齐 44px 触控目标 */
   input, textarea, select { font-size: 16px; }
+  input:not([type="checkbox"]):not([type="radio"]), textarea, select { min-height: 44px; }
   .audit-pager { gap: 8px; }
   .pager-jump input { min-height: 34px; }
   .toasts { left: 12px; right: 12px; bottom: calc(12px + env(safe-area-inset-bottom)); }
