@@ -123,6 +123,7 @@ type loginReq struct {
 	Username string `json:"username"`
 	Password string `json:"password"`
 	Remember bool   `json:"remember"`
+	TOTP     string `json:"totp"` // v0.1.87：开启双因素时的 6 位动态验证码
 }
 
 // validUsername 校验账号格式（改账号与密码策略共用）。
@@ -213,13 +214,34 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// 开启 TOTP 后，密码正确仍需提供 6 位动态验证码。
+	s.store.mu.RLock()
+	totpOn := s.store.state.Extras.TOTP.Enabled
+	totpEnc := s.store.state.Extras.TOTP.SecretEnc
+	s.store.mu.RUnlock()
+	if totpOn && totpEnc != "" {
+		plain, err := s.store.OpenForRetry(totpEnc, "totp:"+s.store.Username())
+		if err != nil || !extraTOTPValid(string(plain), req.TOTP, time.Now()) {
+			d := s.limit.Fail(key)
+			s.store.Audit(req.Username, ip, "totp_failed", "二次验证码错误")
+			if d > 0 {
+				writeErr(w, http.StatusTooManyRequests, "验证码错误次数过多，请稍后重试")
+				return
+			}
+			writeErr(w, http.StatusUnauthorized, "动态验证码不正确")
+			return
+		}
+	}
+
 	s.limit.Reset(key)
 	sess := s.sess.Create(s.store.Username(), ip, r.UserAgent(), req.Remember)
+	s.extraCheckNewLogin(sess.User, ip)
 	s.setCookie(w, r, sess.ID, req.Remember)
 	s.store.Audit(s.store.Username(), ip, "login_ok", "登录成功")
 	writeJSON(w, http.StatusOK, map[string]any{
-		"user": sess.User,
-		"csrf": sess.CSRF,
+		"user":          sess.User,
+		"csrf":          sess.CSRF,
+		"totp_required": totpOn,
 	})
 }
 

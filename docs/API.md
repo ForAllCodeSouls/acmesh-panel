@@ -327,6 +327,100 @@ X-ACMESH-Panel-Signature: sha256=<hex>
 
 登录限流：除原按 `IP|账号` 的指数退避外，新增按来源 IP 的 15 分钟 20 次失败滑窗上限（触发后锁定 15 分钟），超限返回 429 与 `Retry-After`。单任务 SSE 最多 8 个订阅、全局最多 64 个，超限时返回 429。自动备份失败新增 `backup_failed` 通知事件，分离 `last_success` 与 `last_run`，单周期最多补跑 3 次、间隔至少 10 分钟。
 
+## 9.2 v0.1.87 新增端点（增强中心 `/api/x/*`）
+
+认证列：**读** = 会话 Cookie 或只读 Token 均可（`requireRead`）；**会话** = 仅登录会话 + CSRF；**会话+验密** = 还需请求头 `X-Reauth-Ticket`（先调用 `POST /api/x/reauth` 获取一次性票据，5 分钟内有效、绑定账号与 IP、用后即销）。
+
+### 9.2.1 A 组：证书与签发
+
+| 方法 | 路径 | 认证 | 说明 |
+|---|---|---|---|
+| GET | `/api/x/cert/{name}/inspect` | 读 | 单证书体检：SAN、序列号、SHA-256 指纹、密钥算法与强度、KeyUsage/EKU、OCSP 与 SCT 是否存在、证书链完整性 |
+| POST | `/api/x/cert/{name}/key-rotate` | 会话 | 为单张证书切换密钥算法并强制续签：`{"keylength":"ec-256\|ec-384\|2048\|3072\|4096"}` |
+| POST | `/api/x/cert/{name}/revoke-reason` | 会话+验密 | 吊销并登记原因与 CRN：`{"reason":"keyCompromise\|…","crn":"可选"}`；写入 `crn_records` 供审计 |
+| GET | `/api/x/preflight?domains=a,b` | 读 | 签发前预检：DNS 解析、CAA 近似匹配、443 探测（仅公网 IP）、已有证书覆盖度；多个域名用逗号分隔 |
+| GET | `/api/x/wildcard-suggest?domains=…` | 读 | 按主域推导裸域 + 泛域名合并建议 |
+| POST | `/api/x/import/preview` | 会话 | 批量导入预检：`{"cert_pem":"…","key_pem":"可选"}`；只解析不落盘，`key_echoed` 恒为 `false` |
+| GET / POST | `/api/x/cert-tags` | 读 / 会话 | 读取 / 保存证书业务标签（每张最多 10 个） |
+| GET | `/api/x/renew-window` | 读 | 按到期天数（健康自检阈值）给出建议续期日与紧急程度 |
+| GET / POST | `/api/x/chain-pref` | 读 / 会话 | 读取链信息与导出偏好 / 设置 `preference`（`default` 或 `compatible`） |
+| POST | `/api/x/cert/{name}/export` | 会话+验密 | `{"format":"bundle"}` 返回完整链 PEM（`include_key=true` 时附私钥，响应头标记不回显）；`{"format":"pfx_command"}` 仅返回本机生成 PFX 的 openssl 命令文本 |
+
+### 9.2.2 B 组：DNS 与 ACME 账户
+
+| 方法 | 路径 | 认证 | 说明 |
+|---|---|---|---|
+| POST | `/api/x/provider/{name}/test` | 会话 | 校验已保存 DNS 凭证的必填字段是否齐全，不回显任何密钥或 Token |
+| GET | `/api/x/dns-match?domain=…` | 读 | 按域名与已保存凭证名推测候选，仅建议需人工确认 |
+| GET / POST | `/api/x/dns-wait` | 读 / 会话 | 读取 / 设置 DNS 传播等待步数（0–8，每步 30 秒；0 表示沿用 acme.sh 默认轮询） |
+| GET | `/api/x/ca/impact?ca=…` | 读 | 切换默认 CA 前查看受影响证书数与 EAB 凭证依赖 |
+| POST | `/api/x/ca/email-update` | 会话+验密 | 按当前 CA 执行 `--register-account --accountemail` 更新账户邮箱 |
+| GET | `/api/x/eab/rotation` | 读 | 列出已保存 EAB 凭证及最近相关操作，提示按期轮换 |
+| POST | `/api/x/issue/fallback` | 会话+验密 | 显式使用备用 CA 重新排队签发：`{"domains":[…],"ca":"…","credential":"…"}`，不做静默重试 |
+| GET | `/api/x/challenge-hint?domain=…` | 读 | 检查 80/443 与 DNS 条件，给出 HTTP-01 前置提示（只读建议，不动 nginx） |
+
+### 9.2.3 C 组：同步与远程部署
+
+| 方法 | 路径 | 认证 | 说明 |
+|---|---|---|---|
+| GET | `/api/x/sync/rules/{id}/hits` | 读 | 按规则列出将覆盖的目标文件清单，只预览不写入 |
+| GET / POST | `/api/x/host-groups` | 读 / 会话 | 读取 / 保存远程主机分组（`{"host_id":"…","group":"…"}`，主机不存在返回 404） |
+| POST | `/api/x/remote/push-group` | 会话+验密 | 整组推送该分组主机所匹配的证书：`{"group":"…"}` |
+| GET / POST | `/api/x/reload-hooks` | 读 / 会话 | 读取 / 保存 reload 白名单钩子；仅接受 `nginx -s reload`、`systemctl reload nginx`、`caddy reload`、`true`，带参数或其它命令返回 400 |
+| POST | `/api/x/reload-hooks/{id}/run` | 会话+验密 | 执行单个已启用钩子（无 shell，10 秒超时） |
+| POST | `/api/x/sync/conflict-check` | 会话 | 只读比对远端证书指纹与本地证书，返回不一致项 |
+| POST | `/api/x/sync/retry-failed` | 会话+验密 | 仅重推上次失败的具体文件（按记录中的 `WrittenFiles` 定位，不回退整批） |
+| GET / POST | `/api/x/host-keys` | 读 / 会话 | 列出已信任 SSH 主机指纹 / 记录首次信任指纹（变更时标出待核实） |
+| GET | `/api/x/sync/rules/export` | 会话 | 导出脱敏同步规则 JSON（含 `kind`/`version` 外壳，可直接用于导入） |
+| POST | `/api/x/sync/rules/import` | 会话 | 导入同步规则（接受导出文件整包或 `{"rules":[…]}`）；导入后 `remote_hosts` 清空，默认不远程推送 |
+| GET / POST | `/api/x/sync/dir-template` | 读 / 会话 | 读取 / 保存远端目录模板（`{domain}`/`{root}`/`{year}`，自动去除 `..`） |
+
+### 9.2.4 D 组：运维与可观测
+
+| 方法 | 路径 | 认证 | 说明 |
+|---|---|---|---|
+| GET | `/api/x/dashboard` | 读 | 今日概览：证书总数、临期数、漂移项数、健康分（加权估算） |
+| GET | `/api/x/audit/advanced?q=&action=&user=&ip=&from=&to=&limit=&offset=&format=csv` | 读 | 审计筛选查询（`limit` 1–500）；`format=csv` 导出 CSV |
+| GET | `/api/x/jobs/{id}/log.txt` | 读 | 纯文本任务日志 |
+| GET / POST | `/api/x/notify/matrix` | 读 / 会话 | 读取 / 保存事件 → 渠道 ID 数组的订阅矩阵（空对象表示沿用全部渠道） |
+| GET / POST | `/api/x/notify/templates` | 读 / 会话 | 读取 / 保存通知模板（支持 `{title}`/`{message}`/`{event}`/`{time}`） |
+| GET / POST | `/api/x/health/config` | 读 / 会话 | 读取 / 保存健康自检项开关与阈值（临期 10–180 天、磁盘 50–99%） |
+| GET | `/api/x/trends` | 读 | 近 14 天签发成功、失败任务与同步成功次数 |
+| GET | `/api/x/storage/breakdown` | 读 | 证书、备份、日志与 acme.sh 目录占用 |
+| POST | `/api/x/backups/verify` | 会话 | 在临时目录解析备份 JSON 做演练校验（`{"id":N}`），不改动生产数据 |
+| GET | `/api/x/quiet/calendar` | 读 | 把静默窗口渲染为 7×24 网格 |
+
+### 9.2.5 E 组：安全与权限
+
+| 方法 | 路径 | 认证 | 说明 |
+|---|---|---|---|
+| GET | `/api/x/totp` | 会话 | 查看 TOTP 状态（不返回密钥） |
+| POST | `/api/x/totp` | 会话 | `{"action":"setup","password":"…"}` 校验登录密码后生成新密钥（加密保存，不回显）；`{"action":"disable","password":"…","code":"123456"}` 校验密码与动态码后关闭 |
+| POST | `/api/x/totp/verify` | 会话 | 提交 6 位动态码完成绑定：`{"code":"123456"}` |
+| GET / POST | `/api/x/login-alert` | 读 / 会话 | 读取 / 设置新 IP 登录告警开关（登录接口在需要时返回 `totp_required`） |
+| GET / POST | `/api/x/token-ttl` | 读 / 会话 | 读取 / 设置只读 Token 有效期（0–365 天，0=不过期）并列出超过 30 天未使用的休眠令牌 |
+| POST | `/api/x/ip-allowlist/bulk` | 会话 | 批量导入 CIDR（`{"cidrs":[…]}），或仅测试单个 IP（`{"test":"203.0.113.10"}`） |
+| POST | `/api/x/reauth` | 会话 | 校验登录密码并签发一次性票据：`{"password":"…"}` → `{"ticket":"…","expires_in":300}` |
+| POST | `/api/x/reauth/settings` | 会话 | 开启 / 关闭高危操作二次验密：`{"enabled":true}` |
+| POST | `/api/x/audit/chain/enable` | 会话 | 开启审计链式哈希：`{"enabled":true}`（仅追加，不重写历史记录） |
+| GET | `/api/x/sessions/devices` | 会话 | 当前会话的设备识别（User-Agent 归一化为浏览器 / 系统名称） |
+| GET | `/api/x/security/baseline` | 读 | 安全基线自检（密码强度、HTTPS、白名单、密钥权限、二次验密、Token、审计链等 8 项） |
+| GET / POST | `/api/x/audit/chain` | 读 / 会话 | 查看最近链摘要 / 校验链完整性：`POST {}` 返回完整或不一致时的 `broken_at` 序号 |
+
+### 9.2.6 F 组：体验与工程
+
+| 方法 | 路径 | 认证 | 说明 |
+|---|---|---|---|
+| GET | `/api/x/commands` | 读 | 命令面板（Ctrl+K）条目：页面、动作与证书 |
+| GET / POST | `/api/x/columns` | 读 / 会话 | 读取 / 保存表格列偏好（`{"table":"certs","columns":[…]}） |
+| GET | `/api/x/env-snapshot` | 会话 | 脱敏环境快照：版本与配置数量摘要，不含域名明细、私钥或凭证 |
+| GET | `/api/x/drift/fix-suggestions` | 读 | 只读列出配置差异与手工修复建议，绝不自动改动配置 |
+
+### 9.2.7 前端配套
+
+- 静态壳离线缓存：`GET /sw.js`，仅缓存 `/`、`/style.css`、`/app.js`、`/extras.js`、`/assets/logo.png`；`/api/*` 请求不经过缓存。
+- 登录接口新增可选字段 `totp`：开启 TOTP 后需同时提交 6 位动态验证码，缺失或错误返回 401「动态验证码不正确」并记录 `totp_failed` 审计（同一来源失败过多返回 429）。
+
 ## 10. 示例：使用只读 Token 做监控
 
 ```bash

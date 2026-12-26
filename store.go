@@ -159,6 +159,9 @@ type State struct {
 
 	// v0.1.86 新增：配置漂移定时巡检（默认关闭，只读检测）。
 	DriftCheck DriftConfig `json:"drift_check"`
+
+	// v0.1.87 新增：50 项增强能力配置（全部默认安全值，不影响既有行为）。
+	Extras ExtrasConfig `json:"extras"`
 }
 
 // Store 负责状态持久化、凭证加解密、密码校验与审计日志。
@@ -979,12 +982,34 @@ func (s *Store) NotifiedToday(name, day string) bool {
 }
 
 // Audit 追加一条审计记录到 SQLite（单条事务写入，不会写半行）。
+// 开启审计链式哈希后，同时写入 audit_chain 表，供后续完整性校验。
 func (s *Store) Audit(user, ip, action, detail string) {
 	if s.db == nil {
 		return
 	}
+	ts := time.Now().Format(time.RFC3339)
 	_, _ = s.db.Exec(`INSERT INTO audit(ts,user,ip,action,detail) VALUES(?,?,?,?,?)`,
-		time.Now().Format(time.RFC3339), user, ip, action, detail)
+		ts, user, ip, action, detail)
+	if !s.auditChainEnabled() {
+		return
+	}
+	_, _ = s.db.Exec(`CREATE TABLE IF NOT EXISTS audit_chain (id INTEGER PRIMARY KEY AUTOINCREMENT,
+		ts TEXT NOT NULL, user TEXT NOT NULL, ip TEXT NOT NULL, action TEXT NOT NULL,
+		detail TEXT NOT NULL, prev_hash TEXT NOT NULL, hash TEXT NOT NULL)`)
+	var prev string
+	_ = s.db.QueryRow(`SELECT hash FROM audit_chain ORDER BY id DESC LIMIT 1`).Scan(&prev)
+	if prev == "" {
+		prev = strings.Repeat("0", 64)
+	}
+	hash := extraAuditChainHash(prev, ts, user, ip, action, detail)
+	_, _ = s.db.Exec(`INSERT INTO audit_chain(ts,user,ip,action,detail,prev_hash,hash) VALUES(?,?,?,?,?,?,?)`,
+		ts, user, ip, action, detail, prev, hash)
+}
+
+func (s *Store) auditChainEnabled() bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.state.Extras.AuditChain
 }
 
 // AuditFilter 是审计日志的筛选条件。空字段表示不限。

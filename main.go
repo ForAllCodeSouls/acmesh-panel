@@ -108,6 +108,10 @@ type Server struct {
 	driftMu        sync.Mutex
 	lastDriftCheck time.Time
 	lastDriftSig   string
+
+	// reauthMu / reauth 保存高危操作的一次性二次验密票据（内存态，5 分钟有效）。
+	reauthMu sync.Mutex
+	reauth   map[string]extraReauthTicket
 }
 
 func main() {
@@ -650,6 +654,9 @@ func (s *Server) routes() *http.ServeMux {
 	mux.HandleFunc("POST /api/tls/probe", s.requireAuth(s.handleTLSProbe))
 	mux.HandleFunc("GET /api/drift/settings", s.requireRead(s.handleDriftSettings))
 	mux.HandleFunc("POST /api/drift/settings", s.requireAuth(s.handleDriftSettingsSave))
+
+	// v0.1.87：50 项增强能力统一入口（/api/x/*）。
+	s.registerExtraRoutes(mux)
 
 	// 首页：把 __VER__ 换成实际版本，使 app.js/style.css 的 URL 随版本变化，
 	// 绕开反代（nginx proxy_cache）对同名静态文件的旧缓存，升级后无需手动清缓存。

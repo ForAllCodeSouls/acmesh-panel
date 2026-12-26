@@ -165,6 +165,7 @@ func (e *NotifyEngine) Send(event, title, message string) int {
 		log.Printf("通知静默：跳过事件 %s（%s）", event, title)
 		return 0
 	}
+	title, message = extraRenderNotify(e.store, title, message, event, "")
 	msg := NotifyMessage{
 		Title:   title,
 		Message: message,
@@ -173,7 +174,7 @@ func (e *NotifyEngine) Send(event, title, message string) int {
 		Level:   levelForEvent(event),
 	}
 	sent := 0
-	for _, view := range e.store.ListNotifiers() {
+	for _, view := range extraAllowedNotifiers(e.store, event, e.store.ListNotifiers()) {
 		if !view.Enabled {
 			continue
 		}

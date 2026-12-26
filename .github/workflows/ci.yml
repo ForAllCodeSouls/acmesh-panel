@@ -56,6 +56,8 @@ jobs:
 
       - name: 前端逻辑与安全断言（web_ui_check）
         run: node tests/web_ui_check.js
+      - name: 三语键覆盖守门（i18n-check）
+        run: python3 scripts/i18n-check.py
 
       - name: 路径穿越检查
         run: python3 tests/sync_path_check.py

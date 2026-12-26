@@ -441,16 +441,18 @@
     try {
       const r = await api('/api/login', {
         method: 'POST',
-        body: { username: $('#login-user').value.trim(), password: $('#login-pass').value, remember: $('#login-remember').checked },
+        body: { username: $('#login-user').value.trim(), password: $('#login-pass').value, remember: $('#login-remember').checked, totp: ($('#login-totp') ? $('#login-totp').value.trim() : '') },
       });
       state.user = r.user;
       state.csrf = r.csrf;
       $('#login-pass').value = '';
+      if ($('#login-totp')) $('#login-totp').value = '';
       showMain();
       await loadAll();
       loadSysInfo();
     } catch (ex) {
       err.textContent = ex.message;
+      if ($('#login-totp-wrap') && /动态验证码|二次验证码/.test(ex.message)) $('#login-totp-wrap').classList.remove('hidden');
       // 429 限流：按 Retry-After 倒计时禁用登录按钮，避免持续撞锁定窗口。
       const wait = ex.retryAfter || 0;
       if (wait > 0) {
@@ -521,6 +523,7 @@
     ops: ['运维中心', '健康自检、到期风险、自动备份与计划任务'],
     security: ['安全中心', '会话管理、IP 白名单、只读令牌与配置变更'],
     settings: ['设置', '账号安全、系统运行、审计、备份恢复与支持'],
+    extras: ['增强中心', '证书体检、同步防护、可观测、安全基线与效率工具'],
   };
 
   function switchView(v) {
@@ -528,7 +531,7 @@
     state.view = v;
     try { localStorage.setItem('acmesh-view-' + state.user, v); } catch (e) { /* 隐私模式忽略 */ }
     $$('.nav-item').forEach((b) => b.classList.toggle('active', b.dataset.view === v));
-    ['certs', 'jobs', 'notify', 'creds', 'sync', 'lifecycle', 'ops', 'security', 'settings'].forEach((k) => {
+    ['certs', 'jobs', 'notify', 'creds', 'sync', 'lifecycle', 'ops', 'security', 'settings', 'extras'].forEach((k) => {
       $('#view-' + k).classList.toggle('hidden', k !== v);
     });
     const [t, s] = titles[v];
@@ -547,6 +550,7 @@
     if (v === 'ops') loadOps();
     if (v === 'security') loadSecurity();
     if (v === 'settings') { loadSysInfo(); loadAudit(); }
+    if (v === 'extras' && window.ACMESHExtras) window.ACMESHExtras.onView(v);
     if (v === 'jobs') loadJobs();
   }
   $('#nav').addEventListener('click', (e) => {
@@ -3040,9 +3044,10 @@
       'title.ops': '运维中心', 'sub.ops': '健康自检、到期风险、自动备份与计划任务',
       'title.security': '安全中心', 'sub.security': '会话管理、IP 白名单、只读令牌与配置变更',
       'title.settings': '设置', 'sub.settings': '账号安全、系统运行、审计、备份恢复与支持',
+      'title.extras': '增强中心', 'sub.extras': '证书体检、同步防护、可观测、安全基线与效率工具',
       'nav.certs': '证书', 'nav.jobs': '任务', 'nav.notify': '通知', 'nav.creds': 'DNS 凭证',
       'nav.sync': '证书同步', 'nav.lifecycle': '生命周期', 'nav.ops': '运维中心',
-      'nav.security': '安全中心', 'nav.settings': '设置', 'refresh': '刷新', 'issue': '签发证书',
+      'nav.security': '安全中心', 'nav.settings': '设置', 'nav.extras': '增强中心', 'refresh': '刷新', 'issue': '签发证书',
       'logout': '退出登录',
     },
     en: {
@@ -3055,9 +3060,10 @@
       'title.ops': 'Operations', 'sub.ops': 'Health check, expiry board, auto backup and schedules',
       'title.security': 'Security', 'sub.security': 'Sessions, IP allowlist, read-only tokens and config diff',
       'title.settings': 'Settings', 'sub.settings': 'Account, runtime, audit, backup and support',
+      'title.extras': 'Enhancements', 'sub.extras': 'Cert inspection, sync guards, observability and security tools',
       'nav.certs': 'Certs', 'nav.jobs': 'Jobs', 'nav.notify': 'Notify', 'nav.creds': 'DNS Creds',
       'nav.sync': 'Sync', 'nav.lifecycle': 'Lifecycle', 'nav.ops': 'Operations',
-      'nav.security': 'Security', 'nav.settings': 'Settings', 'refresh': 'Refresh', 'issue': 'Issue',
+      'nav.security': 'Security', 'nav.settings': 'Settings', 'nav.extras': 'Enhancements', 'refresh': 'Refresh', 'issue': 'Issue',
       'logout': 'Sign out',
     },
     ja: {
@@ -3070,9 +3076,10 @@
       'title.ops': '運用', 'sub.ops': 'ヘルスチェック、期限ダッシュボード、自動バックアップ、スケジュール',
       'title.security': 'セキュリティ', 'sub.security': 'セッション、IP 許可リスト、読み取り専用トークン、設定差分',
       'title.settings': '設定', 'sub.settings': 'アカウント、システム、監査、バックアップ、サポート',
+      'title.extras': '拡張機能', 'sub.extras': '証明書診断、同期保護、監視、セキュリティと効率ツール',
       'nav.certs': '証明書', 'nav.jobs': 'ジョブ', 'nav.notify': '通知', 'nav.creds': 'DNS 認証',
       'nav.sync': '同期', 'nav.lifecycle': 'ライフサイクル', 'nav.ops': '運用',
-      'nav.security': 'セキュリティ', 'nav.settings': '設定', 'refresh': '更新', 'issue': '発行',
+      'nav.security': 'セキュリティ', 'nav.settings': '設定', 'nav.extras': '拡張機能', 'refresh': '更新', 'issue': '発行',
       'logout': 'ログアウト',
     },
   };
@@ -3928,5 +3935,10 @@
     });
   });
 
+  // 供增强中心复用既有工具，不引入任何新前端依赖。
+  window.ACMESHUI = {
+    api, toast, confirmDialog, esc, state, switchView, titles, tr,
+    fmtTime, fmtSize, timeWithRel, copyText, openDrawer, openModal, closeModal, beginLoad,
+  };
   boot();
 })();

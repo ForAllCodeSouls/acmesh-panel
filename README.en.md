@@ -203,8 +203,9 @@ Known boundaries: single account (no RBAC); private keys are viewable by the adm
 - **Lifecycle** — batch issuance wizard, chain/private-key/OCSP verification, ACME account summary and default-CA switching. Account keys are never shown on screen; export requires a password and is audited.
 - **Expiry board batch renewal** — tick certificates, optionally enable force, and queue renewal. Each domain becomes its own job, so one failure never blocks the others.
 - **CSV export** — audit, jobs, sync records and config diffs export as UTF-8-BOM CSV for direct Excel opening.
+- **Enhancements hub (v0.1.87)** — 50 advanced capabilities in one searchable page across six groups: certificate & issuance (inspection, per-cert key rotation, revoke reason/CRN, preflight, wildcard merge, import preview, tags, renew window, chain preference, bundle export), DNS & ACME account (credential checks, domain match, propagation wait, CA impact, account email update, EAB rotation, explicit fallback CA, challenge hints), sync & remote deploy (rule hits preview, host groups, allowlisted reload hooks, conflict check, per-file retry, SSH host keys, rule import/export, directory template), ops & observability (overview score, advanced audit CSV, job log TXT, notification matrix/templates, health thresholds, 14-day trends, storage breakdown, backup drill, quiet-hours calendar), security & permissions (optional TOTP 2FA, new-IP login alerts, read-only token TTL, CIDR bulk import, one-time re-auth tickets, device labels, security baseline, hash-chained audit log), and UX & engineering (Ctrl+K command palette, table column preferences, static-shell offline cache, redacted env snapshot, drift fix suggestions, i18n gate).
 
-For per-field details see the Chinese README (§5.10–5.16) and the [API reference](docs/API.md).
+For per-field details see the Chinese README (§5.10–5.23) and the [API reference](docs/API.md).
 
 ---
 

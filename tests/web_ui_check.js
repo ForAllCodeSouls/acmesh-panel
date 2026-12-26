@@ -269,6 +269,7 @@ check('401 不再无条件显示会话已过期', !app.includes("showLogin('会�
 check('登录失败抛出后端真实原因', app.includes("if (path === '/api/login')") && app.includes('throw new Error(reason')
   && app.includes('j && j.error'));
 check('非登录 401 静默回登录页', app.includes("showLogin('')"));
+const goExtra = fs.readFileSync(path.join(root, 'extras_types.go'), 'utf8') + fs.readFileSync(path.join(root, 'extras_cert.go'), 'utf8') + fs.readFileSync(path.join(root, 'extras_sync.go'), 'utf8') + fs.readFileSync(path.join(root, 'extras_ops.go'), 'utf8') + fs.readFileSync(path.join(root, 'extras_sec.go'), 'utf8');
 const goMain = fs.readFileSync(path.join(root, 'main.go'), 'utf8');
 const goAuth = fs.readFileSync(path.join(root, 'auth.go'), 'utf8');
 check('面板不再有 HSTS 开关', !goMain.includes('ACME_PANEL_HSTS') && !goMain.includes('HSTS:'));
@@ -729,5 +730,24 @@ check('配置漂移定时巡检与变化告警', goMain.includes('GET /api/drift
   && html.includes('id="drift-enabled"') && html.includes('id="drift-save"')
   && app.includes("api('/api/drift/settings'")
   && fs.readFileSync(path.join(root, 'drift.go'), 'utf8').includes('driftBadKeys'));
+
+// v0.1.87：50 项增强能力与前端统一体验守门
+check('增强中心与 50 项定义齐全', html.includes('id="view-extras"')
+  && html.includes('data-view="extras"') && html.includes('/extras.js?v=__VER__')
+  && (fs.readFileSync(path.join(root, 'web/extras.js'), 'utf8').match(/\{ id: \d+, g: '/g) || []).length === 50
+  && app.includes("extras: ['增强中心'") && app.includes('window.ACMESHExtras'));
+check('50 项后端路由与安全边界', goExtra.includes('registerExtraRoutes')
+  && goExtra.includes('allowedReloadCommands') && goExtra.includes('checkReauth')
+  && goExtra.includes('extraAuditChainHash') && goExtra.includes('extraTOTPCode')
+  && goExtra.includes('extraTokenExpired') && goExtra.includes('/api/x/totp')
+  && fs.readFileSync(path.join(root, 'web/sw.js'), 'utf8').includes("SHELL = ")
+  && fs.readFileSync(path.join(root, 'web/sw.js'), 'utf8').includes('if (!isShell) return;')
+  && !fs.readFileSync(path.join(root, 'web/sw.js'), 'utf8').match(/SHELL = \[[^\]]*\/api\//));
+check('三语键覆盖守门脚本与 CI 接入', fs.existsSync(path.join(root, 'scripts/i18n-check.py'))
+  && fs.readFileSync(path.join(root, '.github/workflows/ci.yml'), 'utf8').includes('scripts/i18n-check.py'));
+check('全局命令面板与登录 TOTP 输入', html.includes('id="cmd-palette"')
+  && html.includes('id="login-totp-wrap"')
+  && app.includes('totp:')
+  && fs.readFileSync(path.join(root, 'web/extras.js'), 'utf8').includes("e.key.toLowerCase() === 'k'"));
 
 console.log(`web UI checks: ${passed} passed`);

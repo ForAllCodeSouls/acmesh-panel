@@ -739,7 +739,7 @@ func (s *Server) requireRead(h http.HandlerFunc) http.HandlerFunc {
 			}
 			if raw != "" {
 				for _, t := range s.store.TokenAuthViews() {
-					if tokenMatches(t.Hash, t.Enabled, raw) && tokenScopeAllowed(t.Scopes, r.URL.Path) {
+					if tokenMatches(t.Hash, t.Enabled, raw) && !extraTokenExpired(s.store, t.ID) && tokenScopeAllowed(t.Scopes, r.URL.Path) {
 						s.store.MarkTokenUsed(t.ID)
 						h(w, r)
 						return
