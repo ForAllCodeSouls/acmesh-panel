@@ -280,3 +280,29 @@ func TestExtraReauthFlowC087(t *testing.T) {
 		t.Fatalf("错误密码应 401，得到 %d", rec.Code)
 	}
 }
+
+// v0.1.89：同步写入成功后自动执行启用的 reload 白名单钩子；无成功事件不执行，非白名单/未启用忽略。
+func TestExtraReloadHooksAutoRunC089(t *testing.T) {
+	st, err := NewStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if err := st.UpdateExtras(func(e *ExtrasConfig) {
+		e.ReloadHooks = []ReloadHook{
+			{ID: "a", Name: "可执行白名单", Command: "true", Enabled: true},
+			{ID: "b", Name: "非白名单", Command: "rm -rf /", Enabled: true},
+			{ID: "c", Name: "未启用", Command: "true", Enabled: false},
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	srv := &Server{store: st}
+	if got := srv.runEnabledReloadHooks("admin", "127.0.0.1", []SyncEvent{{Result: "fail"}}); len(got) != 0 {
+		t.Fatalf("没有成功写入事件时不应执行钩子: %v", got)
+	}
+	got := srv.runEnabledReloadHooks("admin", "127.0.0.1", []SyncEvent{{Result: "ok"}})
+	if len(got) != 1 || got[0]["id"] != "a" || got[0]["ok"] != true {
+		t.Fatalf("只应执行启用的白名单钩子: %v", got)
+	}
+}

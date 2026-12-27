@@ -750,4 +750,19 @@ check('全局命令面板与登录 TOTP 输入', html.includes('id="cmd-palette"
   && app.includes('totp:')
   && fs.readFileSync(path.join(root, 'web/extras.js'), 'utf8').includes("e.key.toLowerCase() === 'k'"));
 
+// v0.1.89：首页今日概览 / 审计快捷筛选 / 列偏好生效 / reload 钩子自动执行 / 复选框热区
+const extraJs = fs.readFileSync(path.join(root, 'web/extras.js'), 'utf8');
+check('首页今日概览复用 dashboard 且失败静默隐藏', html.includes('id="home-overview"')
+  && extraJs.includes('async function loadHomeOverview')
+  && extraJs.includes("xget('dashboard')")
+  && extraJs.includes("box.classList.add('hidden')"));
+check('审计快捷筛选与列偏好生效', html.includes('data-audit-preset="extras"')
+  && app.includes('auditColOrder') && app.includes("api('/api/x/columns')")
+  && extraJs.includes('UI.refreshAuditCols')
+  && extraJs.includes('value="audit"'));
+check('reload 钩子在同步写入后自动执行', goExtra.includes('runEnabledReloadHooks')
+  && goApi.includes('runEnabledReloadHooks') && goExtra.includes('"reload_hooks": hooks'));
+check('复选框透明铺满整行由 CSS 绘制', css.includes('.check:has(input:checked)::before')
+  && css.includes('.check input { position: absolute; inset: 0;'));
+
 console.log(`web UI checks: ${passed} passed`);

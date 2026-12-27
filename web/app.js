@@ -31,6 +31,7 @@
     syncTotal: 0,
     syncTimer: null,
     auditSeq: 0,
+    auditCols: null, // 表格列偏好（增强中心 46）缓存，null 表示尚未读取
     syncSeq: 0,
     keyViewTimer: null,
     // v0.1.70 新增状态
@@ -510,6 +511,7 @@
     // 必须在 loadCatalog 之后串行执行——两者都会写 state.catalog，并发会互相覆盖 providers。
     await loadProviders();
     refreshJobsBadge();
+    if (state.view === 'certs' && window.ACMESHExtras) window.ACMESHExtras.refreshHome();
   }
 
   // ---------------- 视图切换 ----------------
@@ -550,7 +552,7 @@
     if (v === 'ops') loadOps();
     if (v === 'security') loadSecurity();
     if (v === 'settings') { loadSysInfo(); loadAudit(); }
-    if (v === 'extras' && window.ACMESHExtras) window.ACMESHExtras.onView(v);
+    if (window.ACMESHExtras) window.ACMESHExtras.onView(v);
     if (v === 'jobs') loadJobs();
   }
   $('#nav').addEventListener('click', (e) => {
@@ -2119,6 +2121,34 @@
     }
   }
 
+  // 审计表列标识（v0.1.89）：与增强中心「46 表格列偏好」保存的 audit 列一一对应。
+  const AUDIT_COL_LABELS = { time: '时间', user: '用户', ip: '来源', action: '动作', detail: '详情' };
+  const AUDIT_COL_CELLS = {
+    time: (e) => `<td class="muted" title="${esc(timeWithRel(e.ts))}">${esc(fmtTime(e.ts))}</td>`,
+    user: (e) => `<td>${esc(e.user || '-')}</td>`,
+    ip: (e) => `<td class="muted">${esc(e.ip || '-')}</td>`,
+    action: (e) => `<td><span class="chip">${esc(e.action)}</span></td>`,
+    detail: (e) => `<td class="wrap muted">${esc(e.detail || '')}</td>`,
+  };
+
+  function auditColOrder() {
+    const all = ['time', 'user', 'ip', 'action', 'detail'];
+    const saved = (state.auditCols && state.auditCols.audit) || [];
+    const picked = [];
+    saved.forEach((k) => { if (AUDIT_COL_LABELS[k] && picked.indexOf(k) < 0) picked.push(k); });
+    // 少于 2 列视为无效偏好，回退全部列，避免只剩一列难以阅读。
+    return picked.length >= 2 ? picked : all;
+  }
+
+  function syncAuditPreset() {
+    const on = ($('#audit-q')?.value.trim() || '') === 'extras.';
+    $$('.audit-presets [data-audit-preset]').forEach((b) => {
+      const active = (b.dataset.auditPreset === 'extras') === on;
+      b.classList.toggle('active', active);
+      b.setAttribute('aria-pressed', active ? 'true' : 'false');
+    });
+  }
+
   function auditFilters() {
     return {
       q: $('#audit-q')?.value.trim() || '',
@@ -2138,6 +2168,11 @@
     if (resetPage) state.auditPage = 0;
     const ld = beginLoad('#audit-table tbody', '加载中…', 'row', 5);
     const seq = state.auditSeq = (state.auditSeq || 0) + 1;
+    if (!state.auditCols) {
+      try { const cr = await api('/api/x/columns'); state.auditCols = (cr && cr.columns) || {}; }
+      catch (e) { state.auditCols = {}; }
+      if (seq !== state.auditSeq) return;
+    }
     const f = auditFilters();
     const exportBtn = $('#audit-export');
     if (exportBtn) {
@@ -2153,15 +2188,12 @@
       const r = await api('/api/audit?' + p.toString());
       if (seq !== state.auditSeq) return; // 旧筛选条件的响应不得覆盖新结果
       state.auditTotal = r.total || 0;
+      const cols = auditColOrder();
+      const head = $('#audit-table thead tr');
+      if (head) head.innerHTML = cols.map((k) => `<th>${AUDIT_COL_LABELS[k]}</th>`).join('');
       const tb = $('#audit-table tbody');
-      tb.innerHTML = (r.entries || []).map((e) => `
-        <tr>
-          <td class="muted" title="${esc(timeWithRel(e.ts))}">${esc(fmtTime(e.ts))}</td>
-          <td>${esc(e.user || '-')}</td>
-          <td class="muted">${esc(e.ip || '-')}</td>
-          <td><span class="chip">${esc(e.action)}</span></td>
-          <td class="wrap muted">${esc(e.detail || '')}</td>
-        </tr>`).join('') || `<tr><td colspan="5" class="muted">${auditHasFilter() ? '没有符合筛选条件的记录' : '暂无记录'}</td></tr>`;
+      tb.innerHTML = (r.entries || []).map((e) => `<tr>${cols.map((k) => AUDIT_COL_CELLS[k](e)).join('')}</tr>`).join('')
+        || `<tr><td colspan="${cols.length}" class="muted">${auditHasFilter() ? '没有符合筛选条件的记录' : '暂无记录'}</td></tr>`;
 
       // 填充动作 / 用户下拉（保留当前选择）
       let staleFilter = false;
@@ -2197,6 +2229,7 @@
   }
 
   function scheduleAuditSearch() {
+    syncAuditPreset();
     clearTimeout(state.auditTimer);
     state.auditTimer = setTimeout(() => loadAudit(true), 300);
   }
@@ -2210,8 +2243,21 @@
     ['#audit-q', '#audit-action', '#audit-user', '#audit-from', '#audit-to'].forEach((sel) => {
       const el = $(sel); if (el) el.value = '';
     });
+    syncAuditPreset();
     state.auditPage = 0;
     loadAudit(true);
+  });
+  // 快捷筛选（v0.1.89）：一键把关键词设为 extras.，筛出增强中心全部操作（动作前缀 extras.）。
+  $$('.audit-presets [data-audit-preset]').forEach((b) => {
+    b.addEventListener('click', () => {
+      const q = $('#audit-q');
+      if (!q) return;
+      if (b.dataset.auditPreset === 'extras') q.value = 'extras.';
+      else if (q.value.trim() === 'extras.') q.value = '';
+      syncAuditPreset();
+      state.auditPage = 0;
+      loadAudit(true);
+    });
   });
   $('#audit-prev').addEventListener('click', () => {
     if (state.auditPage > 0) { state.auditPage--; loadAudit(); }
@@ -3939,6 +3985,10 @@
   window.ACMESHUI = {
     api, toast, confirmDialog, esc, state, switchView, titles, tr,
     fmtTime, fmtSize, timeWithRel, copyText, openDrawer, openModal, closeModal, beginLoad,
+    refreshAuditCols: () => {
+      state.auditCols = null;
+      if (state.view === 'settings') loadAudit(true);
+    },
   };
   boot();
 })();

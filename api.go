@@ -1976,9 +1976,11 @@ func (s *Server) handleRemotePush(w http.ResponseWriter, r *http.Request) {
 	if matchedRules == 0 {
 		message = "没有命中任何远程同步规则：请在同步规则的「远程主机」栏选择目标主机，并确认规则能匹配到本地证书"
 	}
+	hooks := s.runEnabledReloadHooks(sess(r).User, clientIP(r, s.cfg.TrustProxy), events)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok": true, "events": events, "remote_events": events,
 		"force": req.Force, "skipped": skipped, "matched_rules": matchedRules, "message": message,
+		"reload_hooks": hooks,
 	})
 }
 

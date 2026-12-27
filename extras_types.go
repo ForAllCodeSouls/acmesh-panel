@@ -49,7 +49,6 @@ type ExtrasConfig struct {
 	ConflictGuard   bool              `json:"conflict_guard"`    // 22：冲突检测开关
 	HostKeyTOFU     map[string]string `json:"host_key_tofu"`     // 24：host:port -> 可信指纹
 	SyncDirTemplate string            `json:"sync_dir_template"` // 26：远端目录模板，{domain}/{root} 占位
-	SyncExport      map[string]string `json:"sync_export"`       // 25：规则导出摘要（最近一次）
 
 	// D 组：运维与可观测
 	EventsMatrix     map[string][]string `json:"events_matrix"`     // 30：事件 -> 渠道 id 列表

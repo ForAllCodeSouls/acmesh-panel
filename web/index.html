@@ -113,6 +113,7 @@
 
     <!-- 证书 -->
     <section id="view-certs" class="view">
+      <div id="home-overview" class="home-overview hidden" aria-live="polite"></div>
       <div class="stats">
         <div class="stat"><span class="stat-num" id="st-total">0</span><span class="stat-label" data-i18n="stat.total">证书总数</span></div>
         <div class="stat ok"><span class="stat-num" id="st-valid">0</span><span class="stat-label" data-i18n="stat.valid">有效</span></div>
@@ -699,6 +700,10 @@
           <input id="audit-from" type="date" aria-label="起始日期">
           <input id="audit-to" type="date" aria-label="结束日期">
           <button class="btn small ghost" id="audit-reset" type="button">重置</button>
+          <span class="audit-presets" role="group" aria-label="快捷筛选">
+            <button class="chip-btn active" type="button" data-audit-preset="all" aria-pressed="true">全部</button>
+            <button class="chip-btn" type="button" data-audit-preset="extras" aria-pressed="false">增强中心操作</button>
+          </span>
           <button class="btn small ghost" id="audit-export" data-csv="audit" href="/api/export.csv?kind=audit" type="button">导出当前筛选 CSV</button>
         </div>
         <div class="table-wrap scroll-area">

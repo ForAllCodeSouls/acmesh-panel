@@ -142,7 +142,8 @@ func (s *Server) handleExtraPushGroup(w http.ResponseWriter, r *http.Request) {
 	}
 	s.store.ExtraAudit(extraSessionUser(r), extraClientIP(r), "push_group",
 		fmt.Sprintf("%s hosts=%d events=%d force=%t", group, len(ids), len(events), req.Force))
-	writeJSON(w, http.StatusOK, map[string]any{"group": group, "events": events, "skipped": skipped})
+	hooks := s.runEnabledReloadHooks(extraSessionUser(r), extraClientIP(r), events)
+	writeJSON(w, http.StatusOK, map[string]any{"group": group, "events": events, "skipped": skipped, "reload_hooks": hooks})
 }
 
 func containsExtra(list []string, v string) bool {
@@ -238,6 +239,42 @@ func (s *Server) handleExtraReloadHookRun(w http.ResponseWriter, r *http.Request
 	}
 	s.store.ExtraAudit(extraSessionUser(r), extraClientIP(r), "reload_hook_ok", target.Name)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "hook": target.Name, "output": extraSafeDetail(string(out), 500)})
+}
+
+// runEnabledReloadHooks 在远程同步实际写入文件后执行启用的 reload 钩子（v0.1.89 接线）。
+// 只执行白名单内的字面量命令，每条 10 秒超时；失败只记审计与返回结果，不影响同步本身。
+func (s *Server) runEnabledReloadHooks(user, ip string, events []SyncEvent) []map[string]any {
+	okEvents := 0
+	for _, ev := range events {
+		if ev.Result == "ok" {
+			okEvents++
+		}
+	}
+	out := []map[string]any{}
+	if okEvents == 0 {
+		return out
+	}
+	for _, h := range s.store.ExtrasSnapshot().ReloadHooks {
+		if !h.Enabled {
+			continue
+		}
+		parts := strings.Fields(h.Command)
+		if len(parts) == 0 || allowedReloadCommands[h.Command] == nil {
+			continue
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		c := exec.CommandContext(ctx, parts[0], parts[1:]...)
+		o, err := c.CombinedOutput()
+		cancel()
+		if err != nil {
+			s.store.ExtraAudit(user, ip, "reload_hook_fail", h.Name+" "+extraSafeDetail(string(o)+" "+err.Error(), 120))
+			out = append(out, map[string]any{"id": h.ID, "name": h.Name, "ok": false, "detail": extraSafeDetail(err.Error(), 120)})
+			continue
+		}
+		s.store.ExtraAudit(user, ip, "reload_hook_ok", h.Name)
+		out = append(out, map[string]any{"id": h.ID, "name": h.Name, "ok": true})
+	}
+	return out
 }
 
 // ---------- 22：同步冲突检测（只读） ----------

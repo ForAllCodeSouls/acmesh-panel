@@ -290,7 +290,7 @@ X-ACMESH-Panel-Signature: sha256=<hex>
 | DELETE | `/api/remote/hosts/{id}` | 会话 | 删除远程主机 |
 | POST | `/api/remote/test` | 会话 | 测试 SSH 连接 |
 | POST | `/api/remote/files` | 会话 | 列出远程目录 |
-| POST | `/api/remote/push` | 会话 | 手动推送到远程主机 |
+| POST | `/api/remote/push` | 会话 | 手动推送到远程主机；有成功写入时自动执行启用的 reload 白名单钩子，响应含 `reload_hooks` |
 
 ## 9. 账号与系统
 

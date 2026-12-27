@@ -16,7 +16,7 @@
   // 下拉数据由增强中心自行缓存（不复用 app.js 的 state，避免同名字段空数组被误判为已加载）。
   const picks = { rules: null, hosts: null, backups: null };
   // 从后端读回的偏好值；render() 重建 DOM 后据此回填，避免回落到静态默认值。
-  const prefs = { reauth: false, loginAlert: false, tokenTTL: 0, chainPref: 'default', dnsWait: 2, dirTpl: '{root}/{domain}', loaded: false };
+  const prefs = { reauth: false, loginAlert: false, tokenTTL: 0, chainPref: 'default', dnsWait: 2, dirTpl: '{root}/{domain}', expiryDays: 30, loaded: false };
 
   // 50 条增强项定义（与后端 /api/x/* 一一对应）。
   const ITEMS = [
@@ -76,7 +76,7 @@
 
     // F 组：体验与工程
     { id: 45, g: 'F', title: '全局命令面板', desc: '按 Ctrl+K 快速跳转页面、搜索证书或触发刷新。', input: 'none', btn: '打开面板', run: openCommands },
-    { id: 46, g: 'F', title: '表格列偏好', desc: '保存常用列表的列显隐与排序偏好，减少重复设置。', input: 'columns', btn: '保存偏好', run: columns },
+    { id: 46, g: 'F', title: '表格列偏好', desc: '保存审计表的列顺序与显隐偏好，保存后审计日志按该顺序显示并隐藏未列出的列。', input: 'columns', btn: '保存偏好', run: columns },
     { id: 47, g: 'F', title: '静态壳离线缓存', desc: '仅缓存页面静态文件，绝不缓存接口响应；支持一键检查状态。', input: 'none', btn: '检查状态', run: swStatus },
     { id: 48, g: 'F', title: '脱敏环境快照', desc: '查看版本与配置数量摘要，不含域名明细、私钥或凭证。', input: 'none', btn: '生成快照', run: envSnapshot },
     { id: 49, g: 'F', title: '漂移修复建议单', desc: '只读列出配置差异与手工修复建议，绝不自动改动配置。', input: 'none', btn: '查看建议', run: driftFix },
@@ -247,8 +247,9 @@
         return `<div class="field"><label for="${id}">CIDR 列表（每行或逗号分隔）</label><textarea id="${id}" rows="3" placeholder="203.0.113.0/24"></textarea></div>
           <div class="field"><label for="${id}-t">仅测试单个 IP（可选）</label><input id="${id}-t" placeholder="203.0.113.10"></div>`;
       case 'columns':
-        return `<div class="field"><label for="${id}-t">表格名</label><input id="${id}-t" value="certs"></div>
-          <div class="field"><label for="${id}-c">列标识（逗号分隔）</label><input id="${id}-c" placeholder="domain,status,days_left"></div>`;
+        return `<div class="field"><label for="${id}-t">表格名（当前生效：audit）</label><input id="${id}-t" value="audit"></div>
+          <div class="field"><label for="${id}-c">列标识（逗号分隔，至少 2 列）</label><input id="${id}-c" placeholder="time,user,ip,action,detail"></div>
+          <p class="tiny muted">可用列：time（时间）、user（用户）、ip（来源）、action（动作）、detail（详情）。保存后审计日志按填写顺序显示并隐藏未列出的列。</p>`;
       default:
         return '';
     }
@@ -287,13 +288,14 @@
   }
 
   async function loadPrefs() {
-    const [base, alert, ttl, chain, dns, tpl] = await Promise.all([
+    const [base, alert, ttl, chain, dns, tpl, hc] = await Promise.all([
       api('/api/x/security/baseline').catch(() => null),
       api('/api/x/login-alert').catch(() => null),
       api('/api/x/token-ttl').catch(() => null),
       api('/api/x/chain-pref').catch(() => null),
       api('/api/x/dns-wait').catch(() => null),
       api('/api/x/sync/dir-template').catch(() => null),
+      api('/api/x/health/config').catch(() => null),
     ]);
     if (base) { const c = (base.checks || []).find((x) => x.key === 'reauth'); if (c) prefs.reauth = !!c.ok; }
     if (alert) prefs.loginAlert = !!alert.enabled;
@@ -301,6 +303,7 @@
     if (chain) prefs.chainPref = chain.preference || 'default';
     if (dns) prefs.dnsWait = Number(dns.steps == null ? 2 : dns.steps);
     if (tpl) prefs.dirTpl = tpl.template || '{root}/{domain}';
+    if (hc && hc.thresholds && hc.thresholds.expiry_days) prefs.expiryDays = Number(hc.thresholds.expiry_days) || 30;
     prefs.loaded = true;
     applyPrefs();
   }
@@ -466,6 +469,45 @@
   }
 
   async function dashboard() { showResult(await xget('dashboard'), '今日概览'); }
+
+  // 首页今日概览（v0.1.89）：复用 /api/x/dashboard，展示健康分与最多 3 项待办。
+  // 失败时静默隐藏，不影响证书首页主流程；不写内联样式（CSP style-src 'self'）。
+  let homeTimer = null;
+  async function loadHomeOverview() {
+    const box = $('#home-overview');
+    if (!box) return;
+    try {
+      const r = await xget('dashboard');
+      const score = Math.max(0, Math.min(100, Number(r.health_score) || 0));
+      const lvl = score >= 90 ? 'ok' : score >= 70 ? 'warn' : 'bad';
+      const todo = [];
+      if (r.urgent) todo.push(`<span class="chip bad">${r.urgent} 张 7 天内到期</span>`);
+      if (r.expiring) todo.push(`<span class="chip warn">${r.expiring} 张 ${prefs.expiryDays || 30} 天内到期</span>`);
+      if (r.jobs_failed) todo.push(`<span class="chip bad">${r.jobs_failed} 个任务失败</span>`);
+      if (r.drift_items) todo.push(`<span class="chip warn">${r.drift_items} 项配置漂移</span>`);
+      if (r.notify_failures) todo.push(`<span class="chip warn">${r.notify_failures} 条通知待重试</span>`);
+      const shown = todo.slice(0, 3);
+      const more = todo.length > 3 ? `<span class="tiny muted">+${todo.length - 3} 项</span>` : '';
+      const when = r.updated_at ? UI.timeWithRel(r.updated_at) : '';
+      box.innerHTML = `<div class="home-ov" role="region" aria-label="今日概览">
+        <div class="home-ov-score ${lvl}"><b>${score}</b><span>健康分</span></div>
+        <div class="home-ov-body">
+          <div class="home-ov-title">今日概览 <span class="tiny muted">${esc(when)}</span></div>
+          <div class="home-ov-items">${shown.length ? shown.join('') + more : '<span class="chip ok">暂无待处理项，状态良好</span>'}</div>
+        </div>
+        <button class="btn ghost small home-ov-more" type="button" data-home-more>查看详情 →</button>
+      </div>`;
+      const moreBtn = box.querySelector('[data-home-more]');
+      if (moreBtn) moreBtn.addEventListener('click', () => switchView('extras'));
+      box.classList.remove('hidden');
+    } catch (e) {
+      box.classList.add('hidden');
+    }
+  }
+  function refreshHome() {
+    clearTimeout(homeTimer);
+    homeTimer = setTimeout(() => { loadHomeOverview(); }, 120);
+  }
   async function auditAdvanced(id) {
     const p = new URLSearchParams();
     if (val(id, 'q')) p.set('q', val(id, 'q'));
@@ -639,7 +681,8 @@
   async function columns(id) {
     const t = val(id, 't'), cols = splitList(val(id, 'c'));
     const r = await xpost('columns', { table: t, columns: cols });
-    toast('列偏好已保存'); showResult(r, '表格列偏好');
+    if (t === 'audit' && UI.refreshAuditCols) UI.refreshAuditCols();
+    toast(t === 'audit' ? '列偏好已保存，审计日志按新列顺序显示' : '列偏好已保存'); showResult(r, '表格列偏好');
   }
   async function swStatus() {
     const ok = 'serviceWorker' in navigator;
@@ -690,6 +733,7 @@
   function onView(v) {
     const activeNav = document.querySelector('.nav-item.active');
     if (activeNav && activeNav.scrollIntoView) { try { activeNav.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' }); } catch (e) { /* 忽略 */ } }
+    if (v === 'certs') { loadHomeOverview(); return; }
     if (v !== 'extras') return;
     // 偏好异步读回后只补写当前 DOM，不重建节点，避免打断已输入的内容。
     if (!prefs.loaded) loadPrefs().catch(() => {});
@@ -764,7 +808,7 @@
     render();
   }
 
-  window.ACMESHExtras = { onView, openCommands, xpost, xget };
+  window.ACMESHExtras = { onView, refreshHome, openCommands, xpost, xget };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
   else init();
 })();
