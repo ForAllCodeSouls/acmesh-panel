@@ -19,6 +19,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { appendFileSync } from 'node:fs';
 
 const args = process.argv.slice(2);
 const opt = (k, d) => {
@@ -29,7 +30,10 @@ const url = args.find((a) => /^https?:\/\//.test(a)) || 'http://127.0.0.1:18090'
 const password = opt('--password', process.env.ACME_PANEL_VIEWPORT_PASSWORD || '');
 const username = opt('--user', process.env.ACME_PANEL_VIEWPORT_USER || 'admin');
 const widths = (opt('--heights', '390,768,1280')).split(',').map((n) => parseInt(n, 10)).filter(Boolean);
+const reportPath = opt('--report', ''); // 可选：结果报告落盘（CI 归档用），纯文本无 ANSI 色。
 if (!password) { console.error('VIEWPORT_LOGIN_CHECK FAIL: 未提供密码（--password 或 ACME_PANEL_VIEWPORT_PASSWORD）'); process.exit(1); }
+const stripAnsi = (s) => s.replace(/\x1b\[[0-9;]*m/g, '');
+const writeReport = (line) => { if (reportPath) { try { appendFileSync(reportPath, stripAnsi(line) + '\n'); } catch { /* 报告写失败不影响检查 */ } } };
 
 // ---------- 浏览器发现 ----------
 function findChrome() {
@@ -84,8 +88,8 @@ class CDP {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let passed = 0, failed = 0;
-const ok = (name) => { passed++; console.log(`  \x1b[32mPASS\x1b[0m ${name}`); };
-const fail = (name, extra = '') => { failed++; console.log(`  \x1b[31mFAIL\x1b[0m ${name} ${extra}`); };
+const ok = (name) => { passed++; const line = `  \x1b[32mPASS\x1b[0m ${name}`; console.log(line); writeReport(line); };
+const fail = (name, extra = '') => { failed++; const line = `  \x1b[31mFAIL\x1b[0m ${name} ${extra}`; console.log(line); writeReport(line); };
 
 async function waitUntil(fn, timeoutMs, label) {
   const deadline = Date.now() + timeoutMs;
@@ -207,11 +211,15 @@ async function waitUntil(fn, timeoutMs, label) {
     if (realErrors.length) fail('运行时异常', realErrors.slice(0, 3).join(' | '));
     else ok('无运行时异常');
 
-    console.log(`VIEWPORT_LOGIN_CHECK ${failed === 0 ? 'OK' : 'FAIL'} passed=${passed} failed=${failed}`);
+    const summary = `VIEWPORT_LOGIN_CHECK ${failed === 0 ? 'OK' : 'FAIL'} passed=${passed} failed=${failed}`;
+    console.log(summary);
+    writeReport(`#${'='.repeat(60)}`);
+    writeReport(summary);
     ws.close();
     process.exit(failed === 0 ? 0 : 1);
   } catch (e) {
     console.error(`VIEWPORT_LOGIN_CHECK FAIL: ${e.message}`);
+    writeReport(`VIEWPORT_LOGIN_CHECK FAIL: ${e.message}`);
     process.exitCode = 1;
   } finally {
     killTree();

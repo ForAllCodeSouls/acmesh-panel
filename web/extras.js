@@ -488,29 +488,42 @@
       if (r.jobs_failed) todo.push(`<button class="chip bad chip-link" type="button" data-home-jump="jobs">${r.jobs_failed} 个任务失败</button>`);
       if (r.drift_items) todo.push(`<button class="chip warn chip-link" type="button" data-home-jump="sync">${r.drift_items} 项配置漂移</button>`);
       if (r.notify_failures) todo.push(`<button class="chip warn chip-link" type="button" data-home-jump="notify">${r.notify_failures} 条通知待重试</button>`);
-      const shown = todo.slice(0, 3);
-      const more = todo.length > 3 ? `<span class="tiny muted">+${todo.length - 3} 项</span>` : '';
       const when = r.updated_at ? UI.timeWithRel(r.updated_at) : '';
+      let expanded = false;
+      // 渲染待办区（v0.1.91）：默认最多 3 项，超过时显示「+N 更多」，点击展开全部、再点收起。
+      const renderTodos = () => {
+        const shown = expanded ? todo : todo.slice(0, 3);
+        const expandBtn = todo.length > 3
+          ? `<button class="chip-btn" type="button" data-home-expand aria-expanded="${expanded}">${expanded ? '收起' : `+${todo.length - 3} 更多`}</button>`
+          : '';
+        const items = box.querySelector('.home-ov-items');
+        if (!items) return;
+        items.innerHTML = shown.length ? shown.join('') + expandBtn : '<span class="chip ok">暂无待处理项，状态良好</span>';
+        items.querySelectorAll('[data-home-jump]').forEach((b) => {
+          b.addEventListener('click', () => {
+            const v = b.dataset.homeJump;
+            if (!v) return;
+            switchView(v);
+            const st = b.dataset.homeSubtab;
+            if (st) document.querySelector(`#${v}-tabs [data-subtab="${st}"]`)?.click();
+          });
+        });
+        items.querySelector('[data-home-expand]')?.addEventListener('click', () => {
+          expanded = !expanded;
+          renderTodos();
+        });
+      };
       box.innerHTML = `<div class="home-ov" role="region" aria-label="今日概览">
         <div class="home-ov-score ${lvl}"><b>${score}</b><span>健康分</span></div>
         <div class="home-ov-body">
           <div class="home-ov-title">今日概览 <span class="tiny muted">${esc(when)}</span></div>
-          <div class="home-ov-items">${shown.length ? shown.join('') + more : '<span class="chip ok">暂无待处理项，状态良好</span>'}</div>
+          <div class="home-ov-items"></div>
         </div>
         <button class="btn ghost small home-ov-more" type="button" data-home-more>查看详情 →</button>
       </div>`;
       const moreBtn = box.querySelector('[data-home-more]');
       if (moreBtn) moreBtn.addEventListener('click', () => switchView('extras'));
-      // 待办跳转（v0.1.90）：先切视图，再触发目标视图的子页签（事件委托会处理激活态）。
-      box.querySelectorAll('[data-home-jump]').forEach((b) => {
-        b.addEventListener('click', () => {
-          const v = b.dataset.homeJump;
-          if (!v) return;
-          switchView(v);
-          const st = b.dataset.homeSubtab;
-          if (st) document.querySelector(`#${v}-tabs [data-subtab="${st}"]`)?.click();
-        });
-      });
+      renderTodos();
       box.classList.remove('hidden');
     } catch (e) {
       box.classList.add('hidden');

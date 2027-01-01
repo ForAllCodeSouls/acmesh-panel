@@ -2271,6 +2271,36 @@
       toast(e.message, 'err');
     }
   });
+  // 列设置（v0.1.91）：审计页就近入口，复用统一弹窗；逗号/顿号分隔，白名单校验，少于 2 列拒绝保存。
+  $('#audit-cols-set')?.addEventListener('click', () => {
+    const validKeys = Object.keys(AUDIT_COL_LABELS);
+    const cur = (state.auditCols && state.auditCols.length >= 2 ? state.auditCols : validKeys).join(', ');
+    const body = openModal('审计列设置', `
+      <label for="audit-cols-input">显示列（逗号分隔，可选：${validKeys.map((k) => `${k}=${AUDIT_COL_LABELS[k]}`).join('、')}）</label>
+      <input id="audit-cols-input" type="text" value="${esc(cur)}" autocomplete="off" spellcheck="false">
+      <p class="tiny muted" style="margin-top:8px">少于 2 列不予保存；保存后立即生效并同步到增强中心「列偏好」。</p>`, `
+      <button class="btn ghost" id="audit-cols-cancel" type="button">取消</button>
+      <button class="btn" id="audit-cols-save" type="button">保存</button>`);
+    $('#modal-foot').querySelector('#audit-cols-cancel').addEventListener('click', closeModal);
+    $('#modal-foot').querySelector('#audit-cols-save').addEventListener('click', async () => {
+      const raw = body.querySelector('#audit-cols-input').value;
+      const cols = [...new Set(raw.split(/[,，、\s]+/).map((s) => s.trim()).filter(Boolean))].filter((c) => validKeys.includes(c));
+      const unknown = raw.split(/[,，、\s]+/).map((s) => s.trim()).filter((s) => s && !validKeys.includes(s));
+      if (unknown.length) { toast(`未识别的列名：${unknown.join('、')}（可选：${validKeys.join('、')}）`, 'warn'); return; }
+      if (cols.length < 2) { toast('至少保留 2 列再保存', 'warn'); return; }
+      try {
+        await api('/api/x/columns', { method: 'POST', body: { table: 'audit', columns: cols } });
+        // state.auditCols 按表分组（{audit:[...]}, GET /api/x/columns 的 columns map），不能直接赋数组
+        state.auditCols = Object.assign({}, state.auditCols, { audit: cols });
+        state.auditPage = 0;
+        loadAudit(true);
+        closeModal();
+        toast('列偏好已保存');
+      } catch (e) {
+        toast(e.message, 'err');
+      }
+    });
+  });
   $('#audit-prev').addEventListener('click', () => {
     if (state.auditPage > 0) { state.auditPage--; loadAudit(); }
   });

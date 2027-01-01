@@ -75,8 +75,18 @@ jobs:
             sleep 1
           done
           if [ -z "$ok" ]; then echo "服务未就绪"; cat /tmp/vp-run/panel.log; exit 1; fi
-          node tests/viewport-login-check.mjs http://127.0.0.1:18090 --password 'Viewport0k90x'
-          kill "$(cat /tmp/vp-run/panel.pid)"
+          node tests/viewport-login-check.mjs http://127.0.0.1:18090 --password 'Viewport0k90x' --report /tmp/vp-run/viewport-report.txt || vp_code=$?
+          kill "$(cat /tmp/vp-run/panel.pid)" 2>/dev/null || true
+          exit "${vp_code:-0}"
+
+      - name: 归档视口检查报告（失败也归档）
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: viewport-report
+          path: /tmp/vp-run/viewport-report.txt
+          if-no-files-found: ignore
+          retention-days: 14
 
       - name: 确保测试脚本有执行权限（git 有时不保留 x 位）
         run: chmod +x tests/fake-acme.sh

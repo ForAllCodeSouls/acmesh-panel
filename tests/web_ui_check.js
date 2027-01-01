@@ -781,4 +781,22 @@ check('登录后多视口检查脚本与 CI 接入', fs.existsSync(path.join(roo
   && fs.readFileSync(path.join(root, 'tests/viewport-login-check.mjs'), 'utf8').includes('#login-pass')
   && fs.readFileSync(path.join(root, '.github/workflows/ci.yml'), 'utf8').includes('tests/viewport-login-check.mjs'));
 
+// v0.1.91：CI 报告归档 / 概览待办展开收起 / 审计列设置就近入口
+check('CI 上传视口报告 artifact 且失败也归档', (() => {
+  const ci = fs.readFileSync(path.join(root, '.github/workflows/ci.yml'), 'utf8');
+  return ci.includes('--report /tmp/vp-run/viewport-report.txt')
+    && ci.includes('actions/upload-artifact@v4')
+    && /归档视口检查报告[\s\S]*?if: always\(\)/.test(ci);
+})());
+check('概览待办可展开收起（data-home-expand）', extraJs.includes('data-home-expand')
+  && extraJs.includes('expanded = !expanded')
+  && extraJs.includes('aria-expanded')
+  && /const renderTodos = \(\) => \{[\s\S]*?data-home-jump[\s\S]*?\n      \};/.test(extraJs)
+  && extraJs.includes('renderTodos();'));
+check('审计页就近列设置入口', html.includes('id="audit-cols-set"')
+  && app.includes("$('#audit-cols-set')")
+  && app.includes('audit-cols-save')
+  && app.includes('至少保留 2 列'));
+check('视口脚本支持 --report 且报告无 ANSI 色', fs.readFileSync(path.join(root, 'tests/viewport-login-check.mjs'), 'utf8').includes('appendFileSync(reportPath, stripAnsi(line)'));
+
 console.log(`web UI checks: ${passed} passed`);
