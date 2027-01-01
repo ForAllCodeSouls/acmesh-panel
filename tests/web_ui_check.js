@@ -799,4 +799,15 @@ check('审计页就近列设置入口', html.includes('id="audit-cols-set"')
   && app.includes('至少保留 2 列'));
 check('视口脚本支持 --report 且报告无 ANSI 色', fs.readFileSync(path.join(root, 'tests/viewport-login-check.mjs'), 'utf8').includes('appendFileSync(reportPath, stripAnsi(line)'));
 
+// v0.1.92：报告进 job summary / 概览 chip 键盘焦点环 / 双入口一致性提示
+check('CI 视口报告输出到 job summary 且失败也有', (() => {
+  const ci = fs.readFileSync(path.join(root, '.github/workflows/ci.yml'), 'utf8');
+  return ci.includes('>> "$GITHUB_STEP_SUMMARY"') && ci.includes('登录后多视口检查报告') && /cat \/tmp\/vp-run\/viewport-report\.txt[\s\S]*?>> "\$GITHUB_STEP_SUMMARY"/.test(ci);
+})());
+check('概览待办 chip 有键盘焦点环', css.includes('.home-ov .chip-link:focus-visible')
+  && css.includes('.chip-btn:focus-visible'));
+check('列偏好双入口互相同步的提示', extraJs.includes('「列设置」也可就地修改')
+  && extraJs.includes('两处任一修改即时互相同步')
+  && app.includes('列偏好已保存'));
+
 console.log(`web UI checks: ${passed} passed`);

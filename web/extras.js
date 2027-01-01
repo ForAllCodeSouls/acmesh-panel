@@ -249,7 +249,7 @@
       case 'columns':
         return `<div class="field"><label for="${id}-t">表格名（当前生效：audit）</label><input id="${id}-t" value="audit"></div>
           <div class="field"><label for="${id}-c">列标识（逗号分隔，至少 2 列）</label><input id="${id}-c" placeholder="time,user,ip,action,detail"></div>
-          <p class="tiny muted">可用列：time（时间）、user（用户）、ip（来源）、action（动作）、detail（详情）。保存后审计日志按填写顺序显示并隐藏未列出的列。</p>`;
+          <p class="tiny muted">可用列：time（时间）、user（用户）、ip（来源）、action（动作）、detail（详情）。保存后审计日志按填写顺序显示并隐藏未列出的列；审计页工具栏「列设置」为同一偏好，两处任一修改即时互相同步。</p>`;
       default:
         return '';
     }
@@ -707,7 +707,7 @@
     const t = val(id, 't'), cols = splitList(val(id, 'c'));
     const r = await xpost('columns', { table: t, columns: cols });
     if (t === 'audit' && UI.refreshAuditCols) UI.refreshAuditCols();
-    toast(t === 'audit' ? '列偏好已保存，审计日志按新列顺序显示' : '列偏好已保存'); showResult(r, '表格列偏好');
+    toast(t === 'audit' ? '列偏好已保存；审计页工具栏「列设置」也可就地修改' : '列偏好已保存'); showResult(r, '表格列偏好');
   }
   async function swStatus() {
     const ok = 'serviceWorker' in navigator;
