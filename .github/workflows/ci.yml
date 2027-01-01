@@ -79,6 +79,18 @@ jobs:
           kill "$(cat /tmp/vp-run/panel.pid)" 2>/dev/null || true
           # 报告同步输出到 job summary（PR 页直接可读，失败也有）
           { echo "### 登录后多视口检查报告"; echo '```'; cat /tmp/vp-run/viewport-report.txt 2>/dev/null || echo '（报告未生成）'; echo '```'; } >> "$GITHUB_STEP_SUMMARY" || true
+          # 健康分与待办计数表格化（v0.1.94，从报告 [环境] 行提取，缺行则跳过）
+          if [ -f /tmp/vp-run/viewport-report.txt ] && grep -q '健康分' /tmp/vp-run/viewport-report.txt 2>/dev/null; then
+            hs=$(grep -oE '健康分 [0-9]+' /tmp/vp-run/viewport-report.txt | head -1 | grep -oE '[0-9]+' || true)
+            ug=$(grep -oE 'urgent=[0-9]+' /tmp/vp-run/viewport-report.txt | head -1 | cut -d= -f2 || true)
+            ex=$(grep -oE 'expiring=[0-9]+' /tmp/vp-run/viewport-report.txt | head -1 | cut -d= -f2 || true)
+            jf=$(grep -oE 'jobs_failed=[0-9]+' /tmp/vp-run/viewport-report.txt | head -1 | cut -d= -f2 || true)
+            dr=$(grep -oE 'drift=[0-9]+' /tmp/vp-run/viewport-report.txt | head -1 | cut -d= -f2 || true)
+            nf=$(grep -oE 'notify=[0-9]+' /tmp/vp-run/viewport-report.txt | head -1 | cut -d= -f2 || true)
+            { echo; echo "### 面板健康指标"; echo '| 指标 | 值 |'; echo '|---|---|'; \
+              echo "| 健康分 | ${hs:--} |"; echo "| 7 天内到期 | ${ug:--} |"; echo "| 30 天内到期 | ${ex:--} |"; \
+              echo "| 失败任务 | ${jf:--} |"; echo "| 配置漂移 | ${dr:--} |"; echo "| 通知待重试 | ${nf:--} |"; } >> "$GITHUB_STEP_SUMMARY" || true
+          fi
           exit "${vp_code:-0}"
 
       - name: 归档视口检查报告（失败也归档）

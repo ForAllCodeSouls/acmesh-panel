@@ -2280,37 +2280,59 @@
     const body = openModal('审计列设置', `
       <label for="audit-cols-input">显示列（逗号分隔，可选：${validKeys.map((k) => `${k}=${AUDIT_COL_LABELS[k]}`).join('、')}）</label>
       <input id="audit-cols-input" type="text" value="${esc(cur)}" autocomplete="off" spellcheck="false">
+      <div class="field" id="audit-cols-chips" role="group" aria-label="点击列名追加或移除">
+        ${validKeys.map((k) => `<button class="chip-btn" type="button" data-col-chip="${k}" aria-label="切换列 ${AUDIT_COL_LABELS[k]}">${k} ${AUDIT_COL_LABELS[k]}</button>`).join('')}
+      </div>
       <p class="tiny muted" id="audit-cols-preview" style="margin-top:8px" aria-live="polite"></p>
-      <p class="tiny muted">少于 2 列不予保存；保存后立即生效并同步到增强中心「列偏好」。</p>`, `
+      <p class="tiny muted">点击上方列名可追加或移除；留空并保存＝恢复默认列；少于 2 列不予保存。保存后立即生效，与增强中心「列偏好」两处任一修改即时互相同步。</p>`, `
       <button class="btn ghost" id="audit-cols-cancel" type="button">取消</button>
       <button class="btn" id="audit-cols-save" type="button">保存</button>`);
+    const input = body.querySelector('#audit-cols-input');
     const preview = body.querySelector('#audit-cols-preview');
+    const parseCols = () => [...new Set(input.value.split(/[,，、\s]+/).map((s) => s.trim()).filter(Boolean))];
     const renderPreview = () => {
-      const parts = body.querySelector('#audit-cols-input').value.split(/[,，、\s]+/).map((s) => s.trim()).filter(Boolean);
-      if (!parts.length) { preview.textContent = '预览：（全部默认列）'; return; }
+      const parts = parseCols();
+      if (!parts.length) { preview.textContent = '预览：（留空保存＝恢复全部默认列）'; preview.classList.remove('warn-text'); return; }
       const unknown = parts.filter((s) => !validKeys.includes(s));
       const cols = parts.filter((c) => validKeys.includes(c));
       const shown = cols.map((c) => AUDIT_COL_LABELS[c]).join(' → ') || '（无有效列）';
       preview.textContent = `预览：${shown}${unknown.length ? ` ｜ 未识别：${unknown.join('、')}` : ''}`;
       preview.classList.toggle('warn-text', unknown.length > 0);
+      // chips 高亮当前已包含的列（aria-pressed 同步）
+      body.querySelectorAll('[data-col-chip]').forEach((b) => {
+        const on = parts.includes(b.dataset.colChip);
+        b.classList.toggle('active', on);
+        b.setAttribute('aria-pressed', on ? 'true' : 'false');
+      });
     };
     renderPreview();
-    body.querySelector('#audit-cols-input').addEventListener('input', renderPreview);
+    input.addEventListener('input', renderPreview);
+    // 列名 chips：点击 toggle（已含则移除、未含则追加），与输入框双向同步
+    body.querySelector('#audit-cols-chips').addEventListener('click', (ev) => {
+      const b = ev.target.closest('[data-col-chip]');
+      if (!b) return;
+      const k = b.dataset.colChip;
+      const parts = parseCols().filter((c) => validKeys.includes(c));
+      const next = parts.includes(k) ? parts.filter((c) => c !== k) : [...parts, k];
+      input.value = next.join(', ');
+      renderPreview();
+    });
     $('#modal-foot').querySelector('#audit-cols-cancel').addEventListener('click', closeModal);
     $('#modal-foot').querySelector('#audit-cols-save').addEventListener('click', async () => {
-      const raw = body.querySelector('#audit-cols-input').value;
-      const cols = [...new Set(raw.split(/[,，、\s]+/).map((s) => s.trim()).filter(Boolean))].filter((c) => validKeys.includes(c));
+      const raw = input.value;
       const unknown = raw.split(/[,，、\s]+/).map((s) => s.trim()).filter((s) => s && !validKeys.includes(s));
       if (unknown.length) { toast(`未识别的列名：${unknown.join('、')}（可选：${validKeys.join('、')}）`, 'warn'); return; }
-      if (cols.length < 2) { toast('至少保留 2 列再保存', 'warn'); return; }
+      const cols = [...new Set(parseCols().filter((c) => validKeys.includes(c)))];
+      const reset = cols.length === 0; // 留空＝恢复默认（POST 空数组），与增强中心 item 46 语义一致
+      if (!reset && cols.length < 2) { toast('至少保留 2 列再保存（或留空恢复默认列）', 'warn'); return; }
       try {
         await api('/api/x/columns', { method: 'POST', body: { table: 'audit', columns: cols } });
         // state.auditCols 按表分组（{audit:[...]}, GET /api/x/columns 的 columns map），不能直接赋数组
-        state.auditCols = Object.assign({}, state.auditCols, { audit: cols });
+        state.auditCols = reset ? null : Object.assign({}, state.auditCols, { audit: cols });
         state.auditPage = 0;
         loadAudit(true);
         closeModal();
-        toast('列偏好已保存');
+        toast(reset ? '已恢复默认列' : '列偏好已保存');
       } catch (e) {
         toast(e.message, 'err');
       }

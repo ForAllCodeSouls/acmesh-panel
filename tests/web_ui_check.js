@@ -821,4 +821,14 @@ check('item 46 留空恢复默认提示', extraJs.includes('留空并保存＝�
   && extraJs.includes('（留空＝恢复默认）'));
 check('视口脚本采集健康分进报告', fs.readFileSync(path.join(root, 'tests/viewport-login-check.mjs'), 'utf8').includes("fetch('/api/x/dashboard')"));
 
+// v0.1.94
+check('审计列设置弹窗列名 chips（toggle 追加/移除，aria-pressed 同步）', app.includes('data-col-chip')
+  && app.includes("setAttribute('aria-pressed'")
+  && app.includes('点击上方列名可追加或移除'));
+check('弹窗留空保存＝恢复默认列（与 item 46 语义一致）', app.includes("const reset = cols.length === 0")
+  && app.includes("toast(reset ? '已恢复默认列' : '列偏好已保存')")
+  && app.includes('state.auditCols = reset ? null :'));
+check('CI job summary 健康指标表格', fs.readFileSync(path.join(root, '.github/workflows/ci.yml'), 'utf8').includes('### 面板健康指标'));
+check('item 46 与弹窗双入口文案统一', extraJs.includes('两处任一修改即时互相同步') && app.includes('两处任一修改即时互相同步'));
+
 console.log(`web UI checks: ${passed} passed`);

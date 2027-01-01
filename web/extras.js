@@ -76,7 +76,7 @@
 
     // F 组：体验与工程
     { id: 45, g: 'F', title: '全局命令面板', desc: '按 Ctrl+K 快速跳转页面、搜索证书或触发刷新。', input: 'none', btn: '打开面板', run: openCommands },
-    { id: 46, g: 'F', title: '表格列偏好', desc: '保存审计表的列顺序与显隐偏好，保存后审计日志按该顺序显示并隐藏未列出的列。', input: 'columns', btn: '保存偏好', run: columns },
+    { id: 46, g: 'F', title: '表格列偏好', desc: '保存审计表的列顺序与显隐偏好；审计页工具栏「列设置」为同一偏好，两处任一修改即时互相同步。', input: 'columns', btn: '保存偏好', run: columns },
     { id: 47, g: 'F', title: '静态壳离线缓存', desc: '仅缓存页面静态文件，绝不缓存接口响应；支持一键检查状态。', input: 'none', btn: '检查状态', run: swStatus },
     { id: 48, g: 'F', title: '脱敏环境快照', desc: '查看版本与配置数量摘要，不含域名明细、私钥或凭证。', input: 'none', btn: '生成快照', run: envSnapshot },
     { id: 49, g: 'F', title: '漂移修复建议单', desc: '只读列出配置差异与手工修复建议，绝不自动改动配置。', input: 'none', btn: '查看建议', run: driftFix },
