@@ -752,3 +752,6 @@ html[data-theme="light"] .drawer { box-shadow: -24px 0 50px -30px #16324c55; }
 
 /* v0.1.93：审计列设置弹窗实时预览（未识别列名时警示色） */
 .warn-text { color: var(--warn); }
+
+/* v0.1.95：列名 chips 容器（审计弹窗与增强中心 item 46 共用），可换行 */
+.col-chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }

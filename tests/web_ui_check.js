@@ -831,4 +831,16 @@ check('弹窗留空保存＝恢复默认列（与 item 46 语义一致）', app.
 check('CI job summary 健康指标表格', fs.readFileSync(path.join(root, '.github/workflows/ci.yml'), 'utf8').includes('### 面板健康指标'));
 check('item 46 与弹窗双入口文案统一', extraJs.includes('两处任一修改即时互相同步') && app.includes('两处任一修改即时互相同步'));
 
+// v0.1.95
+check('增强中心 item 46 列名 chips（与审计弹窗体验对齐）', extraJs.includes('data-xcol-chip')
+  && extraJs.includes('UI.auditColLabels')
+  && extraJs.includes('点击列名可追加或移除'));
+check('item chips toggle 与输入框双向同步', extraJs.includes("input.value = next.join(', ')")
+  && extraJs.includes("b.setAttribute('aria-pressed'")
+  && extraJs.includes("classList.toggle('active', on)"));
+check('app.js 导出 auditColLabels 供跨脚本复用', app.includes('auditColLabels: AUDIT_COL_LABELS'));
+check('chips 容器统一 col-chips 换行布局', css.includes('.col-chips { display: flex; flex-wrap: wrap; gap: 6px;')
+  && app.includes('field col-chips')
+  && extraJs.includes('field col-chips'));
+
 console.log(`web UI checks: ${passed} passed`);

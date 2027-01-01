@@ -2280,7 +2280,7 @@
     const body = openModal('审计列设置', `
       <label for="audit-cols-input">显示列（逗号分隔，可选：${validKeys.map((k) => `${k}=${AUDIT_COL_LABELS[k]}`).join('、')}）</label>
       <input id="audit-cols-input" type="text" value="${esc(cur)}" autocomplete="off" spellcheck="false">
-      <div class="field" id="audit-cols-chips" role="group" aria-label="点击列名追加或移除">
+      <div class="field col-chips" id="audit-cols-chips" role="group" aria-label="点击列名追加或移除">
         ${validKeys.map((k) => `<button class="chip-btn" type="button" data-col-chip="${k}" aria-label="切换列 ${AUDIT_COL_LABELS[k]}">${k} ${AUDIT_COL_LABELS[k]}</button>`).join('')}
       </div>
       <p class="tiny muted" id="audit-cols-preview" style="margin-top:8px" aria-live="polite"></p>
@@ -4064,6 +4064,7 @@
   window.ACMESHUI = {
     api, toast, confirmDialog, esc, state, switchView, titles, tr,
     fmtTime, fmtSize, timeWithRel, copyText, openDrawer, openModal, closeModal, beginLoad,
+    auditColLabels: AUDIT_COL_LABELS,
     refreshAuditCols: () => {
       state.auditCols = null;
       if (state.view === 'settings') loadAudit(true);

@@ -249,7 +249,10 @@
       case 'columns':
         return `<div class="field"><label for="${id}-t">表格名（当前生效：audit）</label><input id="${id}-t" value="audit"></div>
           <div class="field"><label for="${id}-c">列标识（逗号分隔，至少 2 列；留空并保存＝恢复默认列）</label><input id="${id}-c" placeholder="time,user,ip,action,detail（留空＝恢复默认）"></div>
-          <p class="tiny muted">可用列：time（时间）、user（用户）、ip（来源）、action（动作）、detail（详情）。保存后审计日志按填写顺序显示并隐藏未列出的列；审计页工具栏「列设置」为同一偏好，两处任一修改即时互相同步。</p>`;
+          <div class="field col-chips" role="group" aria-label="点击列名追加或移除">
+            ${['time', 'user', 'ip', 'action', 'detail'].map((k) => `<button class="chip-btn" type="button" data-xcol-chip="${k}" aria-pressed="false">${k} ${(UI.auditColLabels || {})[k] || ''}</button>`).join('')}
+          </div>
+          <p class="tiny muted">点击列名可追加或移除。可用列：time（时间）、user（用户）、ip（来源）、action（动作）、detail（详情）。保存后审计日志按填写顺序显示并隐藏未列出的列；审计页工具栏「列设置」为同一偏好，两处任一修改即时互相同步。</p>`;
       default:
         return '';
     }
@@ -789,6 +792,23 @@
         const text = $('#extras-result').textContent;
         if (!text) { toast('暂无结果可复制', 'warn'); return; }
         copyText(text, '结果已复制');
+        return;
+      }
+      // 列名 chips（v0.1.95，item 46）：点击 toggle（已含则移除、未含则追加），与输入框双向同步（与审计弹窗一致）
+      const chipBtn = e.target.closest('[data-xcol-chip]');
+      if (chipBtn) {
+        const item = chipBtn.closest('[data-extra-id]');
+        const input = item && item.querySelector('input[id$="-c"]');
+        if (!input) return;
+        const k = chipBtn.dataset.xcolChip;
+        const parts = [...new Set(input.value.split(/[,，、\s]+/).map((s) => s.trim()).filter(Boolean))];
+        const next = parts.includes(k) ? parts.filter((c) => c !== k) : [...parts, k];
+        input.value = next.join(', ');
+        item.querySelectorAll('[data-xcol-chip]').forEach((b) => {
+          const on = next.includes(b.dataset.xcolChip);
+          b.classList.toggle('active', on);
+          b.setAttribute('aria-pressed', on ? 'true' : 'false');
+        });
       }
     });
     $('#extras-result').addEventListener('click', (e) => { if (e.target.tagName === 'PRE') copyText(e.target.textContent, '结果已复制'); });

@@ -866,6 +866,11 @@ curl -H 'X-API-Token: acmp_你的令牌' https://acme.example.com/api/expiry
 - **CI 健康指标表格**：job summary 在报告代码块之外以 Markdown 表格展示健康分与五项待办计数。
 - **文案统一**：双入口提示措辞统一（同一偏好、即时互相同步、留空恢复默认）。
 
+### 5.30 增强中心列名 chips（v0.1.95）
+
+- **item 46 chips**：增强中心「表格列偏好」输入区新增可点击列名按钮（追加/移除、`aria-pressed` 同步），与审计页「列设置」弹窗体验一致。
+- **布局统一**：两处 chips 容器统一 `col-chips`（flex 换行）；列名中文映射经 `window.ACMESHUI.auditColLabels` 复用。
+
 ### 5.24 增强中心细节打磨与首页概览（v0.1.89）
 
 - **首页今日概览**：证书首页顶部新增概览条，展示健康分与最多 3 项待办（7 天内到期、临期、失败任务、配置漂移、通知重试），数据复用 `/api/x/dashboard`，接口失败时静默隐藏。

@@ -6,7 +6,7 @@
 
 - 项目用途：acme.sh 证书管理面板（签发/续期/导入、同步部署、到期与健康巡检、备份、审计、安全中心、增强中心）。
 - 技术栈：Go 1.26（纯 Go，无 CGO）+ `go:embed web/*` 单二进制；前端原生 HTML/CSS/JS，无构建工具、无新前端依赖；SQLite（`modernc.org/sqlite`）；`golang.org/x/crypto`、`github.com/pkg/sftp`。
-- 当前版本：`version.go` 中的 `appVersion`（当前 `0.1.94`）。
+- 当前版本：`version.go` 中的 `appVersion`（当前 `0.1.95`）。
 - 主要入口：`main.go`（路由、中间件、启动）；`web/index.html` + `web/app.js` + `web/extras.js` + `web/style.css` + `web/sw.js`。
 - 数据存储：`ACME_PANEL_DATA` 目录下的 `panel.db`（State 主 JSON + 独立记录表）与 `secret.key`。
 - 外部依赖：acme.sh（`ACME_HOME` / `ACME_BIN`）、通知渠道、SSH/SFTP 远程主机、可选 DNS 凭证。
