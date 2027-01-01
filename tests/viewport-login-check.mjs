@@ -167,6 +167,21 @@ async function waitUntil(fn, timeoutMs, label) {
     }
     ok(`登录 ${username}@${url}`);
 
+    // ---------- 健康分采集（v0.1.93，进报告与 CI job summary，失败不阻塞检查） ----------
+    // 全新 profile 下 SW 首次注册窗口可能吞掉首个页面 fetch，重试一次提高采集成功率。
+    let dash = null;
+    for (let i = 0; i < 2 && !dash; i++) {
+      try { dash = await cdp.eval(`fetch('/api/x/dashboard').then(r => r.ok ? r.json() : null).catch(() => null)`); } catch { dash = null; }
+      if (!dash) await sleep(400);
+    }
+    try {
+      if (dash && dash.health_score != null) {
+        const hs = `健康分 ${dash.health_score}（urgent=${dash.urgent || 0} expiring=${dash.expiring || 0} jobs_failed=${dash.jobs_failed || 0} drift=${dash.drift_items || 0} notify=${dash.notify_failures || 0}）`;
+        writeReport(`  [环境] ${hs}`);
+        console.log(`  [环境] ${hs}`);
+      }
+    } catch { /* 采集失败不影响检查 */ }
+
     // ---------- 多视口检查 ----------
     const checkExpr = (minH) => `(() => {
       const de = document.documentElement;

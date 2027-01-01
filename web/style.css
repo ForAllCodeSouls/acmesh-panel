@@ -749,3 +749,6 @@ html[data-theme="light"] .drawer { box-shadow: -24px 0 50px -30px #16324c55; }
   .chip-btn { min-height: 44px; padding: 8px 14px; font-size: 13px; }
   .home-ov .chip-link { min-height: 44px; padding: 10px 14px; font-size: 13px; }
 }
+
+/* v0.1.93：审计列设置弹窗实时预览（未识别列名时警示色） */
+.warn-text { color: var(--warn); }

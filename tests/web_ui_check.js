@@ -810,4 +810,15 @@ check('列偏好双入口互相同步的提示', extraJs.includes('「列设置�
   && extraJs.includes('两处任一修改即时互相同步')
   && app.includes('列偏好已保存'));
 
+// v0.1.93：弹窗预填修复 / 实时预览 / 留空恢复默认 / 报告健康分
+check('审计列设置弹窗预填读当前偏好（map 结构修复）', app.includes('Array.isArray(state.auditCols.audit)')
+  && app.includes('savedCols'));
+check('审计列设置弹窗有实时中文预览', app.includes('audit-cols-preview')
+  && app.includes('renderPreview')
+  && /预览：\$|预览：\$\{|'预览：/.test(app)
+  && app.includes('aria-live="polite"'));
+check('item 46 留空恢复默认提示', extraJs.includes('留空并保存＝恢复默认列')
+  && extraJs.includes('（留空＝恢复默认）'));
+check('视口脚本采集健康分进报告', fs.readFileSync(path.join(root, 'tests/viewport-login-check.mjs'), 'utf8').includes("fetch('/api/x/dashboard')"));
+
 console.log(`web UI checks: ${passed} passed`);

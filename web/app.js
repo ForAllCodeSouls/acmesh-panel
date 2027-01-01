@@ -2274,13 +2274,28 @@
   // 列设置（v0.1.91）：审计页就近入口，复用统一弹窗；逗号/顿号分隔，白名单校验，少于 2 列拒绝保存。
   $('#audit-cols-set')?.addEventListener('click', () => {
     const validKeys = Object.keys(AUDIT_COL_LABELS);
-    const cur = (state.auditCols && state.auditCols.length >= 2 ? state.auditCols : validKeys).join(', ');
+    // state.auditCols 为按表分组 map（{audit:[...]}），预填读当前偏好而非默认全列（v0.1.93 修复）
+    const savedCols = state.auditCols && Array.isArray(state.auditCols.audit) ? state.auditCols.audit : null;
+    const cur = (savedCols && savedCols.length >= 2 ? savedCols : validKeys).join(', ');
     const body = openModal('审计列设置', `
       <label for="audit-cols-input">显示列（逗号分隔，可选：${validKeys.map((k) => `${k}=${AUDIT_COL_LABELS[k]}`).join('、')}）</label>
       <input id="audit-cols-input" type="text" value="${esc(cur)}" autocomplete="off" spellcheck="false">
-      <p class="tiny muted" style="margin-top:8px">少于 2 列不予保存；保存后立即生效并同步到增强中心「列偏好」。</p>`, `
+      <p class="tiny muted" id="audit-cols-preview" style="margin-top:8px" aria-live="polite"></p>
+      <p class="tiny muted">少于 2 列不予保存；保存后立即生效并同步到增强中心「列偏好」。</p>`, `
       <button class="btn ghost" id="audit-cols-cancel" type="button">取消</button>
       <button class="btn" id="audit-cols-save" type="button">保存</button>`);
+    const preview = body.querySelector('#audit-cols-preview');
+    const renderPreview = () => {
+      const parts = body.querySelector('#audit-cols-input').value.split(/[,，、\s]+/).map((s) => s.trim()).filter(Boolean);
+      if (!parts.length) { preview.textContent = '预览：（全部默认列）'; return; }
+      const unknown = parts.filter((s) => !validKeys.includes(s));
+      const cols = parts.filter((c) => validKeys.includes(c));
+      const shown = cols.map((c) => AUDIT_COL_LABELS[c]).join(' → ') || '（无有效列）';
+      preview.textContent = `预览：${shown}${unknown.length ? ` ｜ 未识别：${unknown.join('、')}` : ''}`;
+      preview.classList.toggle('warn-text', unknown.length > 0);
+    };
+    renderPreview();
+    body.querySelector('#audit-cols-input').addEventListener('input', renderPreview);
     $('#modal-foot').querySelector('#audit-cols-cancel').addEventListener('click', closeModal);
     $('#modal-foot').querySelector('#audit-cols-save').addEventListener('click', async () => {
       const raw = body.querySelector('#audit-cols-input').value;
