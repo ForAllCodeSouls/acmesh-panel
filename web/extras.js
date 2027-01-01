@@ -794,21 +794,14 @@
         copyText(text, '结果已复制');
         return;
       }
-      // 列名 chips（v0.1.95，item 46）：点击 toggle（已含则移除、未含则追加），与输入框双向同步（与审计弹窗一致）
+      // 列名 chips（v0.1.95，item 46）：点击 toggle（已含则移除、未含则追加），与输入框双向同步（公共工具 v0.1.96）
       const chipBtn = e.target.closest('[data-xcol-chip]');
       if (chipBtn) {
         const item = chipBtn.closest('[data-extra-id]');
         const input = item && item.querySelector('input[id$="-c"]');
         if (!input) return;
-        const k = chipBtn.dataset.xcolChip;
-        const parts = [...new Set(input.value.split(/[,，、\s]+/).map((s) => s.trim()).filter(Boolean))];
-        const next = parts.includes(k) ? parts.filter((c) => c !== k) : [...parts, k];
-        input.value = next.join(', ');
-        item.querySelectorAll('[data-xcol-chip]').forEach((b) => {
-          const on = next.includes(b.dataset.xcolChip);
-          b.classList.toggle('active', on);
-          b.setAttribute('aria-pressed', on ? 'true' : 'false');
-        });
+        input.value = UI.toggleColList(input.value, chipBtn.dataset.xcolChip);
+        UI.syncColChips(item, input.value.split(/[,，、\s]+/).map((s) => s.trim()).filter(Boolean));
       }
     });
     $('#extras-result').addEventListener('click', (e) => { if (e.target.tagName === 'PRE') copyText(e.target.textContent, '结果已复制'); });

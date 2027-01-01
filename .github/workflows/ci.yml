@@ -88,7 +88,7 @@ jobs:
             dr=$(grep -oE 'drift=[0-9]+' /tmp/vp-run/viewport-report.txt | head -1 | cut -d= -f2 || true)
             nf=$(grep -oE 'notify=[0-9]+' /tmp/vp-run/viewport-report.txt | head -1 | cut -d= -f2 || true)
             { echo; echo "### 面板健康指标"; echo '| 指标 | 值 |'; echo '|---|---|'; \
-              echo "| 健康分 | ${hs:--} |"; echo "| 7 天内到期 | ${ug:--} |"; echo "| 30 天内到期 | ${ex:--} |"; \
+              echo "| 采集时间 | $(date -u '+%Y-%m-%d %H:%M UTC') |"; echo "| 健康分 | ${hs:--} |"; echo "| 7 天内到期 | ${ug:--} |"; echo "| 30 天内到期 | ${ex:--} |"; \
               echo "| 失败任务 | ${jf:--} |"; echo "| 配置漂移 | ${dr:--} |"; echo "| 通知待重试 | ${nf:--} |"; } >> "$GITHUB_STEP_SUMMARY" || true
           fi
           exit "${vp_code:-0}"

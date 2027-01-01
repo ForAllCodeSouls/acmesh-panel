@@ -2298,23 +2298,16 @@
       const shown = cols.map((c) => AUDIT_COL_LABELS[c]).join(' → ') || '（无有效列）';
       preview.textContent = `预览：${shown}${unknown.length ? ` ｜ 未识别：${unknown.join('、')}` : ''}`;
       preview.classList.toggle('warn-text', unknown.length > 0);
-      // chips 高亮当前已包含的列（aria-pressed 同步）
-      body.querySelectorAll('[data-col-chip]').forEach((b) => {
-        const on = parts.includes(b.dataset.colChip);
-        b.classList.toggle('active', on);
-        b.setAttribute('aria-pressed', on ? 'true' : 'false');
-      });
+      // chips 高亮当前已包含的列（公共工具与增强中心 item 46 共用，v0.1.96）
+      window.ACMESHUI.syncColChips(body, parts);
     };
     renderPreview();
     input.addEventListener('input', renderPreview);
-    // 列名 chips：点击 toggle（已含则移除、未含则追加），与输入框双向同步
+    // 列名 chips：点击 toggle（已含则移除、未含则追加），与输入框双向同步（公共工具 v0.1.96）
     body.querySelector('#audit-cols-chips').addEventListener('click', (ev) => {
       const b = ev.target.closest('[data-col-chip]');
       if (!b) return;
-      const k = b.dataset.colChip;
-      const parts = parseCols().filter((c) => validKeys.includes(c));
-      const next = parts.includes(k) ? parts.filter((c) => c !== k) : [...parts, k];
-      input.value = next.join(', ');
+      input.value = window.ACMESHUI.toggleColList(input.value, b.dataset.colChip);
       renderPreview();
     });
     $('#modal-foot').querySelector('#audit-cols-cancel').addEventListener('click', closeModal);
@@ -4065,6 +4058,20 @@
     api, toast, confirmDialog, esc, state, switchView, titles, tr,
     fmtTime, fmtSize, timeWithRel, copyText, openDrawer, openModal, closeModal, beginLoad,
     auditColLabels: AUDIT_COL_LABELS,
+    // 列名 chips 公共工具（v0.1.96，审计弹窗与增强中心 item 46 共用）：
+    // toggleColList 解析逗号/顿号/空白分隔列表并 toggle 指定键，返回逗号+空格连接的字符串；
+    // syncColChips 同步容器内 [data-col-chip]/[data-xcol-chip] 的高亮与 aria-pressed。
+    toggleColList: (value, key) => {
+      const parts = [...new Set(String(value || '').split(/[,，、\s]+/).map((s) => s.trim()).filter(Boolean))];
+      return (parts.includes(key) ? parts.filter((c) => c !== key) : [...parts, key]).join(', ');
+    },
+    syncColChips: (container, parts) => {
+      container.querySelectorAll('[data-col-chip], [data-xcol-chip]').forEach((b) => {
+        const on = parts.includes(b.dataset.colChip || b.dataset.xcolChip);
+        b.classList.toggle('active', on);
+        b.setAttribute('aria-pressed', on ? 'true' : 'false');
+      });
+    },
     refreshAuditCols: () => {
       state.auditCols = null;
       if (state.view === 'settings') loadAudit(true);

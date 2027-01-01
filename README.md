@@ -871,6 +871,11 @@ curl -H 'X-API-Token: acmp_你的令牌' https://acme.example.com/api/expiry
 - **item 46 chips**：增强中心「表格列偏好」输入区新增可点击列名按钮（追加/移除、`aria-pressed` 同步），与审计页「列设置」弹窗体验一致。
 - **布局统一**：两处 chips 容器统一 `col-chips`（flex 换行）；列名中文映射经 `window.ACMESHUI.auditColLabels` 复用。
 
+### 5.31 chips 公共工具与 CI 时间戳（v0.1.96）
+
+- **toggle 公共工具**：`toggleColList`/`syncColChips` 封装进 `window.ACMESHUI`，审计弹窗与增强中心两处 chips 调用同一实现。
+- **CI 表格加采集时间**：job summary 健康指标表格首行显示 UTC 采集时间。
+
 ### 5.24 增强中心细节打磨与首页概览（v0.1.89）
 
 - **首页今日概览**：证书首页顶部新增概览条，展示健康分与最多 3 项待办（7 天内到期、临期、失败任务、配置漂移、通知重试），数据复用 `/api/x/dashboard`，接口失败时静默隐藏。

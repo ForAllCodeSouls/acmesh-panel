@@ -828,16 +828,18 @@ check('审计列设置弹窗列名 chips（toggle 追加/移除，aria-pressed �
 check('弹窗留空保存＝恢复默认列（与 item 46 语义一致）', app.includes("const reset = cols.length === 0")
   && app.includes("toast(reset ? '已恢复默认列' : '列偏好已保存')")
   && app.includes('state.auditCols = reset ? null :'));
-check('CI job summary 健康指标表格', fs.readFileSync(path.join(root, '.github/workflows/ci.yml'), 'utf8').includes('### 面板健康指标'));
+check('CI job summary 健康指标表格（含采集时间行）', (() => { const y = fs.readFileSync(path.join(root, '.github/workflows/ci.yml'), 'utf8'); return y.includes('### 面板健康指标') && y.includes('采集时间'); })());
 check('item 46 与弹窗双入口文案统一', extraJs.includes('两处任一修改即时互相同步') && app.includes('两处任一修改即时互相同步'));
 
 // v0.1.95
 check('增强中心 item 46 列名 chips（与审计弹窗体验对齐）', extraJs.includes('data-xcol-chip')
   && extraJs.includes('UI.auditColLabels')
   && extraJs.includes('点击列名可追加或移除'));
-check('item chips toggle 与输入框双向同步', extraJs.includes("input.value = next.join(', ')")
-  && extraJs.includes("b.setAttribute('aria-pressed'")
-  && extraJs.includes("classList.toggle('active', on)"));
+check('chips toggle 公共工具被弹窗与 item 双处复用', app.includes('toggleColList: (value, key)')
+  && app.includes('syncColChips: (container, parts)')
+  && app.includes('window.ACMESHUI.toggleColList(input.value')
+  && extraJs.includes('UI.toggleColList(input.value')
+  && extraJs.includes('UI.syncColChips(item,'));
 check('app.js 导出 auditColLabels 供跨脚本复用', app.includes('auditColLabels: AUDIT_COL_LABELS'));
 check('chips 容器统一 col-chips 换行布局', css.includes('.col-chips { display: flex; flex-wrap: wrap; gap: 6px;')
   && app.includes('field col-chips')
