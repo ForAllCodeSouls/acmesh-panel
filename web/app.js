@@ -2259,6 +2259,18 @@
       loadAudit(true);
     });
   });
+  // 恢复默认列（v0.1.90）：清空 audit 列偏好（后端存空数组 = 未定制），立即按默认列重渲染。
+  $('#audit-cols-reset')?.addEventListener('click', async () => {
+    try {
+      await api('/api/x/columns', { method: 'POST', body: { table: 'audit', columns: [] } });
+      state.auditCols = null;
+      state.auditPage = 0;
+      loadAudit(true);
+      toast('已恢复默认列');
+    } catch (e) {
+      toast(e.message, 'err');
+    }
+  });
   $('#audit-prev').addEventListener('click', () => {
     if (state.auditPage > 0) { state.auditPage--; loadAudit(); }
   });

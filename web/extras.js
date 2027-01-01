@@ -481,11 +481,13 @@
       const score = Math.max(0, Math.min(100, Number(r.health_score) || 0));
       const lvl = score >= 90 ? 'ok' : score >= 70 ? 'warn' : 'bad';
       const todo = [];
-      if (r.urgent) todo.push(`<span class="chip bad">${r.urgent} 张 7 天内到期</span>`);
-      if (r.expiring) todo.push(`<span class="chip warn">${r.expiring} 张 ${prefs.expiryDays || 30} 天内到期</span>`);
-      if (r.jobs_failed) todo.push(`<span class="chip bad">${r.jobs_failed} 个任务失败</span>`);
-      if (r.drift_items) todo.push(`<span class="chip warn">${r.drift_items} 项配置漂移</span>`);
-      if (r.notify_failures) todo.push(`<span class="chip warn">${r.notify_failures} 条通知待重试</span>`);
+      // 待办 chip 可点击跳转（v0.1.90）：按类型映射到对应视图；到期类进入运维中心「到期看板」子页。
+      // 桌面触控目标 ≥24px、移动端 ≤640px 由 CSS 补到 ≥44px（.home-ov .chip-link）。
+      if (r.urgent) todo.push(`<button class="chip bad chip-link" type="button" data-home-jump="ops" data-home-subtab="expiry">${r.urgent} 张 7 天内到期</button>`);
+      if (r.expiring) todo.push(`<button class="chip warn chip-link" type="button" data-home-jump="ops" data-home-subtab="expiry">${r.expiring} 张 ${prefs.expiryDays || 30} 天内到期</button>`);
+      if (r.jobs_failed) todo.push(`<button class="chip bad chip-link" type="button" data-home-jump="jobs">${r.jobs_failed} 个任务失败</button>`);
+      if (r.drift_items) todo.push(`<button class="chip warn chip-link" type="button" data-home-jump="sync">${r.drift_items} 项配置漂移</button>`);
+      if (r.notify_failures) todo.push(`<button class="chip warn chip-link" type="button" data-home-jump="notify">${r.notify_failures} 条通知待重试</button>`);
       const shown = todo.slice(0, 3);
       const more = todo.length > 3 ? `<span class="tiny muted">+${todo.length - 3} 项</span>` : '';
       const when = r.updated_at ? UI.timeWithRel(r.updated_at) : '';
@@ -499,6 +501,16 @@
       </div>`;
       const moreBtn = box.querySelector('[data-home-more]');
       if (moreBtn) moreBtn.addEventListener('click', () => switchView('extras'));
+      // 待办跳转（v0.1.90）：先切视图，再触发目标视图的子页签（事件委托会处理激活态）。
+      box.querySelectorAll('[data-home-jump]').forEach((b) => {
+        b.addEventListener('click', () => {
+          const v = b.dataset.homeJump;
+          if (!v) return;
+          switchView(v);
+          const st = b.dataset.homeSubtab;
+          if (st) document.querySelector(`#${v}-tabs [data-subtab="${st}"]`)?.click();
+        });
+      });
       box.classList.remove('hidden');
     } catch (e) {
       box.classList.add('hidden');

@@ -736,9 +736,16 @@ html[data-theme="light"] .drawer { box-shadow: -24px 0 50px -30px #16324c55; }
 .chip-btn:hover { color: var(--text); background: var(--hover-bg); }
 .chip-btn.active { color: var(--accent-contrast); background: var(--accent); border-color: var(--accent); font-weight: 600; }
 .chip-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* v0.1.90：概览待办 chip 可点击跳转（桌面触控目标 ≥24px，移动端 ≤640px 补到 ≥44px） */
+.home-ov .chip-link { appearance: none; font: inherit; font-size: var(--fs-xs); padding: 3px 10px; display: inline-flex; align-items: center; min-height: 24px; cursor: pointer; transition: filter var(--ease), transform var(--ease); }
+.home-ov .chip-link:hover { filter: brightness(1.1); }
+.home-ov .chip-link:active { transform: scale(0.97); }
+.home-ov .chip-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 @media (max-width: 640px) {
   .check { min-height: 44px; }
   .home-ov { align-items: flex-start; }
   .home-ov-more { flex: 1 1 100%; justify-content: center; }
   .chip-btn { min-height: 44px; padding: 8px 14px; font-size: 13px; }
+  .home-ov .chip-link { min-height: 44px; padding: 10px 14px; font-size: 13px; }
 }

@@ -6,7 +6,7 @@
 
 - 项目用途：acme.sh 证书管理面板（签发/续期/导入、同步部署、到期与健康巡检、备份、审计、安全中心、增强中心）。
 - 技术栈：Go 1.26（纯 Go，无 CGO）+ `go:embed web/*` 单二进制；前端原生 HTML/CSS/JS，无构建工具、无新前端依赖；SQLite（`modernc.org/sqlite`）；`golang.org/x/crypto`、`github.com/pkg/sftp`。
-- 当前版本：`version.go` 中的 `appVersion`（当前 `0.1.89`）。
+- 当前版本：`version.go` 中的 `appVersion`（当前 `0.1.90`）。
 - 主要入口：`main.go`（路由、中间件、启动）；`web/index.html` + `web/app.js` + `web/extras.js` + `web/style.css` + `web/sw.js`。
 - 数据存储：`ACME_PANEL_DATA` 目录下的 `panel.db`（State 主 JSON + 独立记录表）与 `secret.key`。
 - 外部依赖：acme.sh（`ACME_HOME` / `ACME_BIN`）、通知渠道、SSH/SFTP 远程主机、可选 DNS 凭证。
@@ -24,7 +24,7 @@
 - 本地开发启动：`make run`（用 `tests/fake-acme.sh`，数据落 `.dev/`，监听 `0.0.0.0:8800`）。
 - 构建：`make build`（`bin/acmesh-panel`，`-trimpath -ldflags "-s -w -X main.appVersion=<VERSION>"`）；Linux 交叉编译 `GOOS=linux GOARCH=amd64 go build -o <临时路径> .`。
 - 健康检查：`GET /api/health`（返回 `status` / `acme_ok` / `uptime`；仅该接口在「仅允许 HTTPS」时仍放行）。
-- 手工/浏览器验收：`viewport-check.mjs`（多视口 + 深色/浅色）与登录后页面需带会话 Cookie 的 CDP 脚本；本地脚本不入库。
+- 手工/浏览器验收：`viewport-check.mjs`（多视口 + 深色/浅色）；登录后页面用 `tests/viewport-login-check.mjs`（真实登录 + 390/768/1280 × 明暗 + 溢出/触控/异常门禁，零依赖，Node ≥ 22，CI 每次推送自动执行）。
 - 运行期环境变量：`ACME_PANEL_LISTEN`、`ACME_PANEL_DATA`、`ACME_PANEL_USER`、`ACME_PANEL_PASSWORD`、`ACME_PANEL_CRON`、`ACME_HOME`、`ACME_BIN`、`ACME_PANEL_CA`、`ACME_PANEL_EMAIL`、`ACME_PANEL_TRUST_PROXY*`、`ACME_PANEL_FORCE_HTTPS`、`ACME_PANEL_ALLOW_LOCAL_WEBHOOK` 等（`docker-compose.yml` environment 段为总表，新增变量须同步）。
 
 ## 文档位置
@@ -76,3 +76,13 @@
 - 调用前先跑技能自检脚本；交付注明「按 vX 执行」；远端有新版只提示不擅自升级。
 - 网页批次上线前跑 `security-check.mjs` 与 `viewport-check.mjs`；FAIL 全修，WARN 逐条判「修」或「接受并写原因」。
 - 无人提问时按技能章程每次 3 条做巡检轮，指针存技能 `_state/charter-cursor.json`。
+
+<!-- product-iteration-loop:begin (managed, do not edit by hand) -->
+## 本项目已绑定 product-iteration-loop
+
+- 绑定时间：2027-01-01T04:49:02.158Z　技能版本：v1.31.1
+- **每轮开始先自检**：`bash scripts/audit-skill.sh --quick`（Windows 用 `scripts/audit-skill.ps1 -Quick`），再跑 `node scripts/check-update.mjs`（GitHub 不可达就跳过，不阻塞）。
+- **改动一律按闭环推进**：改代码 → 真实验证 → 交付 → 沉淀；交付必须带修改清单、风险、验证证据和回滚方式。
+- **不许跳步**：不能只凭判断宣称修好；UI 改动要有真机/多视口截图；接口与上线批次要先过安全体检。
+- 门禁细节见技能目录的 `SKILL.md` 与 `references/`；绑定信息见本目录 `.pil-state.json`。
+<!-- product-iteration-loop:end -->

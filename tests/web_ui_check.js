@@ -765,4 +765,20 @@ check('reload 钩子在同步写入后自动执行', goExtra.includes('runEnable
 check('复选框透明铺满整行由 CSS 绘制', css.includes('.check:has(input:checked)::before')
   && css.includes('.check input { position: absolute; inset: 0;'));
 
+// v0.1.90：概览待办可点击跳转 / 审计恢复默认列 / 登录后多视口检查脚本化
+check('概览待办 chip 可点击跳转并带子页签', extraJs.includes('data-home-jump="ops"')
+  && extraJs.includes('data-home-subtab="expiry"')
+  && extraJs.includes('data-home-jump="jobs"')
+  && extraJs.includes('data-home-jump="sync"')
+  && extraJs.includes('data-home-jump="notify"')
+  && extraJs.includes("querySelectorAll('[data-home-jump]')")
+  && extraJs.includes('homeSubtab')
+  && css.includes('.home-ov .chip-link { min-height: 44px'));
+check('审计列偏好恢复默认入口', html.includes('id="audit-cols-reset"')
+  && app.includes("$('#audit-cols-reset')")
+  && app.includes("body: { table: 'audit', columns: [] }"));
+check('登录后多视口检查脚本与 CI 接入', fs.existsSync(path.join(root, 'tests/viewport-login-check.mjs'))
+  && fs.readFileSync(path.join(root, 'tests/viewport-login-check.mjs'), 'utf8').includes('#login-pass')
+  && fs.readFileSync(path.join(root, '.github/workflows/ci.yml'), 'utf8').includes('tests/viewport-login-check.mjs'));
+
 console.log(`web UI checks: ${passed} passed`);

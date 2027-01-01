@@ -62,6 +62,22 @@ jobs:
       - name: 路径穿越检查
         run: python3 tests/sync_path_check.py
 
+      - name: 登录后多视口检查（真实浏览器，P0-001）
+        run: |
+          mkdir -p /tmp/vp-data /tmp/vp-run
+          ACME_PANEL_LISTEN=127.0.0.1:18090 ACME_PANEL_DATA=/tmp/vp-data \
+            ACME_PANEL_USER=admin ACME_PANEL_PASSWORD='Viewport0k90x' ACME_PANEL_CRON=0 \
+            /tmp/build/acmesh-panel > /tmp/vp-run/panel.log 2>&1 &
+          echo $! > /tmp/vp-run/panel.pid
+          ok=""
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:18090/api/health >/dev/null 2>&1; then ok=1; break; fi
+            sleep 1
+          done
+          if [ -z "$ok" ]; then echo "服务未就绪"; cat /tmp/vp-run/panel.log; exit 1; fi
+          node tests/viewport-login-check.mjs http://127.0.0.1:18090 --password 'Viewport0k90x'
+          kill "$(cat /tmp/vp-run/panel.pid)"
+
       - name: 确保测试脚本有执行权限（git 有时不保留 x 位）
         run: chmod +x tests/fake-acme.sh
 
